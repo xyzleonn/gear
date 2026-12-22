@@ -12,6 +12,7 @@ import (
 	"gear/internal/drives"
 	"gear/internal/keyboard"
 	"gear/internal/mouse"
+	"gear/internal/pods"
 	"gear/internal/preset"
 )
 
@@ -106,6 +107,8 @@ func TestEverythingFits(t *testing.T) {
 				t.Errorf("%v Preset %s: %d Zeilen oder gekürzt", sz, preset.All[i].ID, h)
 			}
 		}
+		check("Kopfhörer", withPods(m))
+		check("Kein Kopfhörer", press(t, press(t, m, "esc"), "5"))
 		check("Laufwerke", withDrives(m))
 		check("PC-Farbe", press(t, m, "8", "down", "enter"))
 		check("Farbwähler", press(t, m, "1", "down", "enter"))
@@ -440,7 +443,7 @@ func TestHome(t *testing.T) {
 	}
 	// Tasten der Bereiche aendern von hier aus nichts, SOCD schon.
 	before := m.kb.State
-	if m = press(t, m, "f", "x", "left", "9"); !m.home || m.kb.State != before {
+	if m = press(t, m, "f", "x", "left", "0"); !m.home || m.kb.State != before {
 		t.Fatal("Startseite ändert etwas")
 	}
 	if m = press(t, m, "s"); m.kb.State == before {
@@ -520,5 +523,42 @@ func TestDrives(t *testing.T) {
 	}
 	if m = press(t, m, "tab"); !m.home {
 		t.Fatal("Tab führt nicht zur Startseite")
+	}
+}
+
+func withPods(m Model) Model {
+	m.open(tabPods)
+	m.pods = []pods.Device{{Path: "/a", Name: "Leons AirPods Max mit langem Namen", Battery: -1}, {Path: "/b", Name: "AirPods Pro", Connected: true, Battery: 60}}
+	m.link = link{path: "/b", state: pods.State{Mode: pods.Cancelling, Parts: []pods.Part{{Name: "Links", Level: 80}, {Name: "Rechts", Level: 15}, {Name: "Case", Away: true}}}}
+	return m
+}
+
+func TestPods(t *testing.T) {
+	m := withPods(ready(t))
+	if c := m.View().Content; !strings.Contains(c, "Geräusche unterdrücken") || !strings.Contains(c, "nicht erreichbar") {
+		t.Fatal(c)
+	}
+	if c := press(t, m, "esc").View().Content; !strings.Contains(c, "Akku 15 %") {
+		t.Fatal("Startseite zeigt nicht den leereren Stöpsel")
+	}
+	// Ohne offene Verbindung wird nichts gesendet.
+	if m = press(t, m, "down", "down", "right"); m.status != "Erst verbinden." {
+		t.Fatal(m.status)
+	}
+	// Abgelehnte Verbindung: nicht bei jedem Blick neu versuchen.
+	m.link = link{}
+	if c := m.gotPods(podsMsg{list: m.pods}); c == nil || !m.link.dialing {
+		t.Fatal("verbindet nicht")
+	}
+	if c := m.gotPods(podsMsg{list: m.pods}); c != nil {
+		t.Fatal("wählt doppelt")
+	}
+	m.dialed(dialMsg{path: "/b", err: errors.New("abgelehnt")})
+	if c := m.gotPods(podsMsg{list: m.pods}); c != nil || !strings.Contains(m.View().Content, "abgelehnt") {
+		t.Fatal("versucht es sofort wieder")
+	}
+	m.gotPods(podsMsg{})
+	if m = press(t, m, "enter", "right"); m.busy || !strings.Contains(m.View().Content, "gekoppelt") {
+		t.Fatal("leere Liste")
 	}
 }

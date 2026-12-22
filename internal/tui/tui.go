@@ -16,6 +16,7 @@ import (
 	"gear/internal/drives"
 	"gear/internal/keyboard"
 	"gear/internal/mouse"
+	"gear/internal/pods"
 	"gear/internal/preset"
 	"gear/internal/profile"
 )
@@ -29,7 +30,8 @@ const (
 	tabPresets
 	tabProfiles
 	tabBoard  // letzter in der Leiste: faellt ohne Controller weg
-	tabDrives // nur ueber die Startseite
+	tabDrives // ab hier nur ueber die Startseite
+	tabPods
 )
 
 var tabs = []string{"LICHT", "AUSLÖSUNG", "BELEGUNG", "MAUS", "EXTRAS", "PRESETS", "PROFILE", "BOARD"}
@@ -103,6 +105,9 @@ type Model struct {
 	kerr, merr error
 	drives     []drives.Drive
 	derr       error
+	pods       []pods.Device
+	poderr     error
+	link       link
 	profiles   []string
 
 	synced           *keyboard.State // zuletzt am Geraet bestaetigt
@@ -140,7 +145,7 @@ func Run() error {
 	return err
 }
 
-func (m Model) Init() tea.Cmd { return tea.Batch(m.reload(), listDrives, watchDrives()) }
+func (m Model) Init() tea.Cmd { return tea.Batch(m.reload(), listDrives, listPods, watchDrives()) }
 
 func (m Model) reload() tea.Cmd { return func() tea.Msg { return m.load() } }
 
@@ -351,9 +356,18 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		return m, m.retry()
 	case drivesTick:
 		if m.home || m.tab == tabDrives {
-			return m, tea.Batch(listDrives, watchDrives())
+			return m, tea.Batch(listDrives, listPods, watchDrives())
+		}
+		if m.tab == tabPods {
+			return m, tea.Batch(listPods, watchDrives())
 		}
 		return m, watchDrives()
+	case podsMsg:
+		return m, m.gotPods(msg)
+	case dialMsg:
+		return m, m.dialed(msg)
+	case podStateMsg:
+		return m, m.podState(msg)
 	case drivesMsg:
 		m.drives, m.derr = msg.list, msg.err
 		if m.tab == tabDrives {
@@ -400,8 +414,11 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		if m.quitting {
 			return m, tea.Quit
 		}
-		if m.tab == tabDrives {
+		switch m.tab {
+		case tabDrives:
 			return m, listDrives
+		case tabPods:
+			return m, listPods
 		}
 	case tea.PasteMsg:
 		m.paste(msg.Content)
@@ -482,7 +499,7 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			return m, nil
 		}
 	case "tab", "shift+tab":
-		if m.tab == tabDrives { // steht nicht in der Leiste
+		if m.tab >= tabDrives { // steht nicht in der Leiste
 			m.home = true
 			return m, nil
 		}
@@ -565,6 +582,8 @@ func (m *Model) tabKey(s string) tea.Cmd {
 		return m.keyPC(s)
 	case tabDrives:
 		return m.keyDrives(s)
+	case tabPods:
+		return m.keyPods(s)
 	}
 	return nil
 }

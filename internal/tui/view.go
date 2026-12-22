@@ -185,6 +185,9 @@ func (s screen) tabBar() string {
 	if s.tab == tabDrives {
 		return s.acc.Bold(true).Render("LAUFWERKE")
 	}
+	if s.tab == tabPods {
+		return s.acc.Bold(true).Render("KOPFHÖRER")
+	}
 	var b strings.Builder
 	for i, t := range s.tabs() {
 		st := dim
@@ -227,6 +230,8 @@ func (s screen) body() (string, string) {
 		return s.viewBoard()
 	case tabDrives:
 		return s.viewDrives()
+	case tabPods:
+		return s.viewPods()
 	}
 	return s.viewProfiles()
 }

@@ -17,6 +17,7 @@ import (
 	"gear/internal/drives"
 	"gear/internal/keyboard"
 	"gear/internal/mouse"
+	"gear/internal/pods"
 	"gear/internal/preset"
 	"gear/internal/profile"
 	"gear/internal/tui"
@@ -34,6 +35,9 @@ gear board effect NAME|NR    ohne Angabe: Liste
 gear board brightness 0-100
 gear board apply             zuletzt eingestelltes Licht setzen
 gear board save              dauerhaft im Mainboard speichern
+gear pods                    AirPods: Akku und Modus
+gear pods connect|disconnect [NAME]
+gear pods mode off|anc|transparency|adaptive
 gear drives                  USB-Sticks und Speicherkarten
 gear drives mount|eject NAME   Name, Label oder z. B. sdb1
 gear mouse dpi WERT [STUFE]  ohne Stufe: die aktive
@@ -87,6 +91,8 @@ func run(a []string) error {
 		return nil
 	case a[0] == "light" && len(a) >= 3:
 		return light(a[1], strings.Join(a[2:], " "))
+	case a[0] == "pods":
+		return podsCmd(a[1:])
 	case a[0] == "drives":
 		return drivesCmd(a[1:])
 	case a[0] == "board":
@@ -377,6 +383,72 @@ func light(what, v string) error {
 		fmt.Println(l)
 		return nil
 	})
+}
+
+func podsCmd(a []string) error {
+	all, err := pods.List()
+	if err != nil {
+		return err
+	}
+	if len(all) == 0 {
+		return errors.New("keine AirPods gekoppelt")
+	}
+	live := slices.IndexFunc(all, func(d pods.Device) bool { return d.Connected })
+	if len(a) > 0 && (a[0] == "connect" || a[0] == "disconnect") {
+		i := max(live, 0)
+		if len(a) > 1 {
+			name := strings.Join(a[1:], " ")
+			if i = slices.IndexFunc(all, func(d pods.Device) bool { return strings.EqualFold(d.Name, name) }); i < 0 {
+				return fmt.Errorf("%q ist nicht gekoppelt", name)
+			}
+		} else if live < 0 && len(all) > 1 {
+			return errors.New("mehrere gekoppelt, bitte den Namen angeben")
+		}
+		if a[0] == "disconnect" {
+			return all[i].Disconnect()
+		}
+		return all[i].Connect()
+	}
+	modes := map[string]pods.Mode{"off": pods.Off, "anc": pods.Cancelling, "transparency": pods.Transparency, "adaptive": pods.Adaptive}
+	var want pods.Mode
+	if len(a) > 0 {
+		if len(a) == 2 && a[0] == "mode" {
+			want = modes[a[1]]
+		}
+		if want == 0 {
+			return errors.New("erwartet: gear pods [connect|disconnect|mode off|anc|transparency|adaptive]")
+		}
+	}
+	if live < 0 {
+		return errors.New("AirPods sind nicht verbunden")
+	}
+	s, err := pods.Dial(all[live])
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	if want != 0 {
+		// Erst den alten Stand abwarten, damit er nicht als Antwort zaehlt.
+		if _, err := s.Ask(6*time.Second, func(st pods.State) bool { return st.Mode != 0 }); err != nil {
+			return err
+		}
+		if err := s.Set(want); err != nil {
+			return err
+		}
+		if _, err := s.Ask(4*time.Second, func(st pods.State) bool { return st.Mode == want }); err != nil {
+			return fmt.Errorf("Modus nicht bestätigt: %w", err)
+		}
+		fmt.Println(want)
+		return nil
+	}
+	st, err := s.Ask(6*time.Second, func(st pods.State) bool { return st.Mode != 0 && len(st.Parts) > 0 })
+	fmt.Printf("%s %s, Modus: %s\n", all[live].Name, st.Model, st.Mode)
+	for _, p := range st.Parts {
+		if !p.Away {
+			fmt.Printf("  %s %d %%\n", p.Name, p.Level)
+		}
+	}
+	return err
 }
 
 func drivesCmd(a []string) error {
