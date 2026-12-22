@@ -3,11 +3,13 @@ package tui
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"gear/internal/aura"
 	"gear/internal/keyboard"
 	"gear/internal/mouse"
 	"gear/internal/preset"
@@ -49,6 +51,9 @@ var entries = []entry{
 		}
 		return s.present(fmt.Sprintf("%s, Akku %d %%", s.mouseName(), s.ms.info.Battery))
 	}},
+	{"PC-Licht", "Lüfter und Streifen am Mainboard", tabBoard, func(s screen) string {
+		return s.present(aura.EffectByID(s.board.Effect).Name)
+	}},
 	{"Extras", "SOCD, Win-Sperre, Totzonen", tabExtras, func(s screen) string {
 		if s.kb == nil {
 			return s.absent(s.kerr)
@@ -66,6 +71,14 @@ var entries = []entry{
 	}},
 }
 
+// entries: Licht am Mainboard steht nur da, wenn es das gibt.
+func (m Model) entries() []entry {
+	if m.board != nil {
+		return entries
+	}
+	return slices.DeleteFunc(slices.Clone(entries), func(e entry) bool { return e.tab == tabBoard })
+}
+
 func (s screen) present(text string) string { return good.Render("● ") + plain.Render(text) }
 
 func (s screen) absent(err error) string {
@@ -81,15 +94,15 @@ func (s screen) absent(err error) string {
 func (m Model) keyHome(s string) Model {
 	switch s {
 	case "up":
-		m.at = (m.at + len(entries) - 1) % len(entries)
+		m.at = (m.at + len(m.entries()) - 1) % len(m.entries())
 	case "down", "tab":
-		m.at = (m.at + 1) % len(entries)
+		m.at = (m.at + 1) % len(m.entries())
 	case "enter", "right", "space":
-		m.open(entries[m.at].tab)
+		m.open(m.entries()[m.at].tab)
 	default:
-		if len(s) == 1 && s[0] >= '1' && int(s[0]-'1') < len(entries) {
+		if len(s) == 1 && s[0] >= '1' && int(s[0]-'1') < len(m.entries()) {
 			m.at = int(s[0] - '1')
-			m.open(entries[m.at].tab)
+			m.open(m.entries()[m.at].tab)
 		}
 	}
 	return m
@@ -98,7 +111,7 @@ func (m Model) keyHome(s string) Model {
 func (s screen) viewHome() (string, string) {
 	var out []string
 	mid := func(l string) { out = append(out, strings.Repeat(" ", max((s.W-ansi.StringWidth(l))/2, 0))+l) }
-	roomy := s.H >= 22
+	roomy := s.H >= 24
 	if roomy {
 		out = append(out, "")
 	}
@@ -109,7 +122,7 @@ func (s screen) viewHome() (string, string) {
 	mid(dim.Render("deine Geräte an einem Ort"))
 	out = append(out, "")
 	const w = 76
-	for i, e := range entries {
+	for i, e := range s.entries() {
 		mark, name, desc := "  ", plain, faint
 		if i == s.at {
 			mark, name, desc = s.acc.Render("▌ "), strong, dim

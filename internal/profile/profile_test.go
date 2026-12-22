@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"gear/internal/aura"
 	"gear/internal/keyboard"
 	"gear/internal/mouse"
 )
@@ -97,5 +98,25 @@ func TestMigrateCopiesOnce(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(filepath.Join(base, ".gear-*")); len(left) != 0 {
 		t.Fatal("Rest übrig", left)
+	}
+}
+
+func TestBoardRoundTrip(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	if l, err := ReadBoard(); err != nil || l != aura.Default {
+		t.Fatal(l, err)
+	}
+	want := aura.Light{Effect: 2, Color: keyboard.RGB{1, 2, 255}, Brightness: 40}
+	if err := WriteBoard(want); err != nil {
+		t.Fatal(err)
+	}
+	if l, err := ReadBoard(); err != nil || l != want {
+		t.Fatal(l, err)
+	}
+	if err := os.WriteFile(boardFile(), []byte(`{"farbe":"rot"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadBoard(); err == nil {
+		t.Fatal("beschädigte Datei angenommen")
 	}
 }

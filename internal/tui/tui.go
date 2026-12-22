@@ -11,6 +11,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"gear/internal/aura"
 	"gear/internal/device"
 	"gear/internal/keyboard"
 	"gear/internal/mouse"
@@ -26,9 +27,10 @@ const (
 	tabExtras
 	tabPresets
 	tabProfiles
+	tabBoard // zuletzt: faellt ohne Controller weg
 )
 
-var tabs = []string{"LICHT", "AUSLÖSUNG", "BELEGUNG", "MAUS", "EXTRAS", "PRESETS", "PROFILE"}
+var tabs = []string{"LICHT", "AUSLÖSUNG", "BELEGUNG", "MAUS", "EXTRAS", "PRESETS", "PROFILE", "BOARD"}
 
 const (
 	frameTime = 90 * time.Millisecond
@@ -47,6 +49,8 @@ type msState struct {
 }
 
 type loadedMsg struct {
+	board      *aura.Light
+	berr       error
 	kb         *kbState
 	ms         *msState
 	kerr, merr error
@@ -65,12 +69,14 @@ type doneMsg struct {
 	// geschriebener Stand, nil: Geraet war nicht beteiligt
 	kb *keyboard.State
 	ms *mouse.Settings
+	bd *aura.Light
 }
 
 // snapshot ist der Stand vor einer Aenderung.
 type snapshot struct {
 	kb    *keyboard.State
 	ms    *mouse.Settings
+	bd    *aura.Light
 	group string
 	at    time.Time
 }
@@ -91,11 +97,13 @@ type Model struct {
 	theme      int
 	kb         *kbState
 	ms         *msState
+	board      *aura.Light // nil: kein Controller
 	kerr, merr error
 	profiles   []string
 
 	synced           *keyboard.State // zuletzt am Geraet bestaetigt
 	dirtyKb, dirtyMs bool
+	dirtyBd          bool
 	undo             []snapshot
 	seq              int
 	busy             bool
@@ -146,6 +154,10 @@ func load() tea.Msg {
 	if r.kerr != nil {
 		r.kb = nil
 	}
+	if aura.Present() {
+		l, err := profile.ReadBoard()
+		r.board, r.berr = &l, err
+	}
 	ms := loadMouse()
 	r.ms, r.merr = ms.ms, ms.err
 	return r
@@ -190,6 +202,10 @@ func (m *Model) snap() snapshot {
 		x := m.ms.set
 		s.ms = &x
 	}
+	if m.board != nil {
+		x := *m.board
+		s.bd = &x
+	}
 	return s
 }
 
@@ -200,7 +216,8 @@ func (m *Model) change(group string, fn func()) tea.Cmd {
 	fn()
 	kb := old.kb != nil && m.kb != nil && *old.kb != m.kb.State
 	ms := old.ms != nil && m.ms != nil && *old.ms != m.ms.set
-	if !kb && !ms {
+	bd := old.bd != nil && m.board != nil && *old.bd != *m.board
+	if !kb && !ms && !bd {
 		return nil
 	}
 	if group != "" {
@@ -213,13 +230,14 @@ func (m *Model) change(group string, fn func()) tea.Cmd {
 		}
 	}
 	m.dirtyKb, m.dirtyMs = m.dirtyKb || kb, m.dirtyMs || ms
+	m.dirtyBd = m.dirtyBd || bd
 	m.seq++
 	n := m.seq
 	if !m.bad {
 		m.say("Ändere …")
 	}
 	delay := 600 * time.Millisecond
-	if kb && !ms && (old.kb.Light != m.kb.Light || old.kb.Pairs != m.kb.Pairs) {
+	if bd || kb && !ms && (old.kb.Light != m.kb.Light || old.kb.Pairs != m.kb.Pairs) {
 		delay = 150 * time.Millisecond
 	}
 	return tea.Tick(delay, func(time.Time) tea.Msg { return flushMsg(n) })
@@ -239,11 +257,14 @@ func (m *Model) undoLast() {
 	if s.ms != nil && m.ms != nil {
 		m.ms.set = *s.ms
 	}
+	if s.bd != nil && m.board != nil {
+		*m.board = *s.bd
+	}
 	m.theme = -1
 }
 
 func (m *Model) flush() tea.Cmd {
-	if m.busy || !m.dirtyKb && !m.dirtyMs {
+	if m.busy || !m.dirtyKb && !m.dirtyMs && !m.dirtyBd {
 		return nil
 	}
 	var d doneMsg
@@ -257,16 +278,23 @@ func (m *Model) flush() tea.Cmd {
 		s := m.ms.set
 		d.ms = &s
 	}
-	m.dirtyKb, m.dirtyMs, m.busy = false, false, true
+	if m.dirtyBd && m.board != nil {
+		l := *m.board
+		d.bd = &l
+	}
+	m.dirtyKb, m.dirtyMs, m.dirtyBd, m.busy = false, false, false, true
 	return func() tea.Msg {
-		var e1, e2 error
+		var e1, e2, e3 error
 		if d.kb != nil {
 			*d.kb, e1 = device.ApplyKeyboard(*d.kb, base)
 		}
 		if d.ms != nil {
 			e2 = device.ApplyMouse(*d.ms)
 		}
-		d.err = errors.Join(e1, e2)
+		if d.bd != nil {
+			e3 = device.ApplyBoard(*d.bd)
+		}
+		d.err = errors.Join(e1, e2, e3)
 		return d
 	}
 }
@@ -297,7 +325,14 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		m.frame++
 	case loadedMsg:
 		m.kb, m.ms, m.kerr, m.merr = msg.kb, msg.ms, msg.kerr, msg.merr
-		m.synced, m.dirtyKb, m.dirtyMs = nil, false, false
+		m.board = msg.board
+		m.synced, m.dirtyKb, m.dirtyMs, m.dirtyBd = nil, false, false, false
+		if m.board == nil && m.tab == tabBoard {
+			m.open(tabLight)
+		}
+		if msg.berr != nil {
+			m.fail(msg.berr)
+		}
 		if m.kb != nil {
 			s := m.kb.State
 			m.synced = &s
@@ -430,13 +465,15 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			return m, nil
 		}
 	case "tab":
-		m.open((m.tab + 1) % len(tabs))
+		m.open((m.tab + 1) % len(m.tabs()))
 		return m, nil
 	case "shift+tab":
-		m.open((m.tab + len(tabs) - 1) % len(tabs))
+		m.open((m.tab + len(m.tabs()) - 1) % len(m.tabs()))
 		return m, nil
-	case "1", "2", "3", "4", "5", "6", "7":
-		m.open(int(s[0] - '1'))
+	case "1", "2", "3", "4", "5", "6", "7", "8":
+		if n := int(s[0] - '1'); n < len(m.tabs()) {
+			m.open(n)
+		}
 		return m, nil
 	case "s":
 		c := m.change(fmt.Sprint("socd", m.seq), m.toggleSOCD)
@@ -445,7 +482,7 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		c := m.change("", m.undoLast)
 		return m, c
 	case "f5":
-		if !m.busy && !m.dirtyKb && !m.dirtyMs {
+		if !m.busy && !m.dirtyKb && !m.dirtyMs && !m.dirtyBd {
 			m.busy = true
 			m.say(reading)
 			return m, m.reload()
@@ -456,6 +493,13 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	group := fmt.Sprint(m.tab, "/", m.row, "/", m.onRows, "/", m.kr, "/", m.kc, "/", s == "enter")
 	w := m.change(group, func() { c = m.tabKey(s) })
 	return m, tea.Batch(w, c)
+}
+
+func (m Model) tabs() []string {
+	if m.board == nil {
+		return tabs[:tabBoard]
+	}
+	return tabs
 }
 
 func (m *Model) open(tab int) {
@@ -495,6 +539,8 @@ func (m *Model) tabKey(s string) tea.Cmd {
 		m.keyPresets(s)
 	case tabProfiles:
 		return m.keyProfiles(s)
+	case tabBoard:
+		return m.keyPC(s)
 	}
 	return nil
 }
@@ -535,7 +581,7 @@ func (m Model) click(msg tea.MouseClickMsg) (Model, tea.Cmd) {
 	switch kind {
 	case "home":
 		m.at = n
-		m.open(entries[n].tab)
+		m.open(m.entries()[n].tab)
 	case "start":
 		m.home = true
 	case "tab":
@@ -561,7 +607,9 @@ func (m Model) click(msg tea.MouseClickMsg) (Model, tea.Cmd) {
 	case "bar":
 		m.row, m.onRows = n, true
 		c := m.change("balken", func() {
-			if m.tab == tabLight && n == 2 {
+			if m.tab == tabBoard {
+				m.board.Brightness = byte(at*100 + 0.5)
+			} else if m.tab == tabLight && n == 2 {
 				m.kb.Light = m.kb.Light.WithBrightness(byte(at*100 + 0.5))
 			} else if m.tab == tabLight {
 				m.kb.Light = m.kb.Light.WithSpeed(byte(at*255 + 0.5))

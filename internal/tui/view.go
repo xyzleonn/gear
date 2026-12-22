@@ -129,7 +129,7 @@ func (s screen) render() string {
 	switch {
 	case s.bad:
 		mark, st = "✗ ", alarm
-	case s.busy || s.dirtyKb || s.dirtyMs:
+	case s.busy || s.dirtyKb || s.dirtyMs || s.dirtyBd:
 		mark, st = "… ", s.acc
 	}
 	status := ansi.Truncate(strings.ReplaceAll(s.status, "\n", "; "), s.W-14, "…")
@@ -183,7 +183,7 @@ func (s screen) mouseName() string {
 
 func (s screen) tabBar() string {
 	var b strings.Builder
-	for i, t := range tabs {
+	for i, t := range s.tabs() {
 		st := dim
 		if i == s.tab {
 			st = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#101014")).Background(lipgloss.Color(s.accent.String()))
@@ -220,6 +220,8 @@ func (s screen) body() (string, string) {
 		return s.viewExtras()
 	case tabPresets:
 		return s.viewPresets()
+	case tabBoard:
+		return s.viewBoard()
 	}
 	return s.viewProfiles()
 }
@@ -916,7 +918,7 @@ func (s screen) viewHelp() string {
 	return strings.Join([]string{
 		h("ÜBERALL"),
 		k("s", "SOCD für A + D sofort aus oder wieder ein, z. B. vor CS2"),
-		k("Tab, 1–7 · Esc", "Bereich wechseln · zur Startseite"),
+		k("Tab, 1–8 · Esc", "Bereich wechseln · zur Startseite"),
 		k("u", "letzte Änderung zurücknehmen, auch mehrfach"),
 		k("Maus", "Klick wählt und ändert, Rad blättert"),
 		k("F5 · q", "Geräte neu lesen · beenden"),

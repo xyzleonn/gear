@@ -2,3 +2,5 @@
 # die Schnittstelle, ueber die Tastendruecke laufen.
 KERNEL=="hidraw*", ATTRS{modalias}=="usb:v373Bp120F*in01", TAG+="uaccess"
 KERNEL=="hidraw*", ATTRS{modalias}=="usb:v373Bp101B*in01", TAG+="uaccess"
+# Lichtcontroller auf ASUS-Mainboards
+KERNEL=="hidraw*", ATTRS{modalias}=="usb:v0B05p1939*in02", TAG+="uaccess"

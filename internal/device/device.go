@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"time"
 
+	"gear/internal/aura"
 	"gear/internal/keyboard"
 	"gear/internal/mouse"
 	"gear/internal/profile"
@@ -29,6 +30,31 @@ func Mouse(fn func(*mouse.Mouse) error) error {
 	}
 	defer m.Close()
 	return wrap("Maus", fn(m))
+}
+
+func board(fn func(*aura.Board) error) error {
+	b, err := aura.Open()
+	if err != nil {
+		return wrap("Mainboard-Licht", err)
+	}
+	defer b.Close()
+	return wrap("Mainboard-Licht", fn(b))
+}
+
+// ApplyBoard stellt das Licht am Mainboard ein und merkt es sich.
+func ApplyBoard(l aura.Light) error {
+	if err := board(func(b *aura.Board) error { return b.Set(l) }); err != nil {
+		return err
+	}
+	return profile.WriteBoard(l)
+}
+
+// SaveBoard legt l zusaetzlich dauerhaft im Controller ab.
+func SaveBoard(l aura.Light) error {
+	if err := ApplyBoard(l); err != nil {
+		return err
+	}
+	return board(func(b *aura.Board) error { return b.Commit() })
 }
 
 func wrap(who string, err error) error {

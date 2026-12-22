@@ -8,6 +8,7 @@ Terminal-Dashboard für meine Geräte. Hieß früher `atk`, der alte Befehl geht
 `gear` öffnet die Startseite, `gear help` zeigt die Kurzbefehle.
 
 Bereiche: Licht, Auslösung (Auslösepunkt, Rapid Trigger), Belegung (auch Fn-Ebene), Maus, Extras, Presets, Profile.
+Board: Licht am ASUS-Mainboard (Aura, `0b05:1939`), nur wenn vorhanden.
 `s` schaltet SOCD in jedem Bereich um, `u` nimmt Änderungen zurück, `?` zeigt alle Tasten. Mausklicks und Ziehen gehen auch.
 
     gear preset fps +dpi       # auch: shooter moba mmo rts rhythm racing typing coding design eco night

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"gear/internal/aura"
 	"gear/internal/device"
 	"gear/internal/keyboard"
 	"gear/internal/mouse"
@@ -25,6 +27,12 @@ gear light effect NAME|NR    Effekt wählen (ohne Angabe: Liste)
 gear light color HEX         z. B. ff0044
 gear light brightness 0-100
 gear light speed 0-255
+gear board                   Licht am Mainboard: Stand
+gear board color HEX         einfarbig
+gear board effect NAME|NR    ohne Angabe: Liste
+gear board brightness 0-100
+gear board apply             zuletzt eingestelltes Licht setzen
+gear board save              dauerhaft im Mainboard speichern
 gear mouse dpi WERT [STUFE]  ohne Stufe: die aktive
 gear mouse stage NR          DPI-Stufe aktivieren
 gear mouse rate HZ           125 bis 8000
@@ -76,6 +84,8 @@ func run(a []string) error {
 		return nil
 	case a[0] == "light" && len(a) >= 3:
 		return light(a[1], strings.Join(a[2:], " "))
+	case a[0] == "board":
+		return boardSet(a[1:])
 	case a[0] == "socd":
 		return socd(a[1:])
 	case a[0] == "keyboard" && len(a) >= 2:
@@ -362,6 +372,62 @@ func light(what, v string) error {
 		fmt.Println(l)
 		return nil
 	})
+}
+
+func boardSet(a []string) error {
+	l, err := profile.ReadBoard()
+	if err != nil {
+		return err
+	}
+	switch {
+	case len(a) == 0:
+		fmt.Println(l)
+		return nil
+	case len(a) == 1 && a[0] == "effect":
+		for _, e := range aura.Effects {
+			fmt.Printf("%2d  %s\n", e.ID, e.Name)
+		}
+		return nil
+	case len(a) == 1 && a[0] == "apply":
+		return device.ApplyBoard(l)
+	case len(a) == 1 && a[0] == "save":
+		return device.SaveBoard(l)
+	case len(a) < 2:
+		return errors.New("erwartet: gear board [color|effect|brightness|apply|save]")
+	}
+	v := strings.Join(a[1:], " ")
+	switch a[0] {
+	case "color":
+		b, err := hex.DecodeString(strings.TrimPrefix(v, "#"))
+		if err != nil || len(b) != 3 {
+			return errors.New("Farbe als HEX angeben, z. B. ffb46b")
+		}
+		l.Color = keyboard.RGB(b)
+		if !aura.EffectByID(l.Effect).Color {
+			l.Effect = 1
+		}
+	case "brightness":
+		n, err := number(v, 0, 100)
+		if err != nil {
+			return err
+		}
+		l.Brightness = byte(n)
+	case "effect":
+		i := slices.IndexFunc(aura.Effects, func(e aura.Effect) bool {
+			return strings.EqualFold(e.Name, v) || strconv.Itoa(int(e.ID)) == v
+		})
+		if i < 0 {
+			return fmt.Errorf("Effekt %q unbekannt, Liste: gear board effect", v)
+		}
+		l.Effect = aura.Effects[i].ID
+	default:
+		return fmt.Errorf("board %s gibt es nicht", a[0])
+	}
+	if err := device.ApplyBoard(l); err != nil {
+		return err
+	}
+	fmt.Println(l)
+	return nil
 }
 
 func mouseSet(what, v, stage string) error {

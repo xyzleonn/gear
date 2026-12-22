@@ -53,6 +53,17 @@ func Open(path string) (*Port, error) {
 
 func (p *Port) Close() error { return p.f.Close() }
 
+// Send schickt out, ohne auf eine Antwort zu warten.
+func (p *Port) Send(out []byte) error {
+	if err := p.f.SetDeadline(time.Now().Add(time.Second)); err != nil {
+		return err
+	}
+	if _, err := p.f.Write(out); err != nil {
+		return fmt.Errorf("senden: %w", err)
+	}
+	return nil
+}
+
 // Exchange sendet out (erstes Byte: Report-ID) und wartet auf den ersten
 // Bericht, den match annimmt. Andere Berichte werden uebergangen.
 func (p *Port) Exchange(out []byte, wait time.Duration, match func([]byte) bool) ([]byte, error) {

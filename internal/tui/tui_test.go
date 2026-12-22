@@ -8,6 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"gear/internal/aura"
 	"gear/internal/keyboard"
 	"gear/internal/mouse"
 	"gear/internal/preset"
@@ -53,7 +54,8 @@ func ready(t *testing.T) Model {
 	}
 	m := New()
 	m.home = false
-	n, _ := m.Update(loadedMsg{kb: kb, ms: ms})
+	light := aura.Default
+	n, _ := m.Update(loadedMsg{kb: kb, ms: ms, board: &light})
 	return n.(Model)
 }
 
@@ -103,6 +105,7 @@ func TestEverythingFits(t *testing.T) {
 				t.Errorf("%v Preset %s: %d Zeilen oder gekürzt", sz, preset.All[i].ID, h)
 			}
 		}
+		check("PC-Farbe", press(t, m, "8", "down", "enter"))
 		check("Farbwähler", press(t, m, "1", "down", "enter"))
 		check("Effektliste", press(t, m, "1", "enter"))
 		check("Belegung", press(t, m, "3", "b"))
@@ -420,7 +423,7 @@ func TestHome(t *testing.T) {
 	if m = press(t, m, "esc"); !m.home || m.at != 2 {
 		t.Fatal("Esc", m.home, m.at)
 	}
-	if m = press(t, m, "up", "up", "up"); m.at != len(entries)-1 {
+	if m = press(t, m, "up", "up", "up"); m.at != len(m.entries())-1 {
 		t.Fatal("oben geht es unten weiter", m.at)
 	}
 	if m = clickOn(t, m, "home:1"); m.home || m.tab != tabTrigger {
@@ -444,5 +447,35 @@ func TestHome(t *testing.T) {
 	n, _ := New().Update(loadedMsg{kerr: errors.New("weg"), merr: errors.New("weg")})
 	if c := size(n.(Model), 80, 24).View().Content; !strings.Contains(c, "nicht erreichbar") {
 		t.Fatal("fehlende Geräte nicht gezeigt")
+	}
+}
+
+func TestBoard(t *testing.T) {
+	m := press(t, ready(t), "8", "right")
+	if m.tab != tabBoard || m.board.Effect != 2 || !m.dirtyBd || m.dirtyKb || m.dirtyMs {
+		t.Fatal(m.tab, m.board, m.dirtyBd, m.dirtyKb)
+	}
+	m = press(t, m, "down", "enter", "0", "0", "f", "f", "0", "0", "enter")
+	if m.board.Color != [3]byte{0, 255, 0} {
+		t.Fatal(m.board)
+	}
+	kb := m.kb.State
+	if m = clickOn(t, m, "bar:2"); m.board.Brightness != 100 || m.kb.State != kb {
+		t.Fatal("Balken", m.board)
+	}
+	if m = press(t, m, "u"); m.board.Color != aura.Default.Color || m.board.Effect != 2 {
+		t.Fatal("zurück", m.board)
+	}
+	// Ohne Controller gibt es den Bereich nicht.
+	n, _ := m.Update(loadedMsg{kb: m.kb, ms: m.ms})
+	m = n.(Model)
+	if m.tab == tabBoard || strings.Contains(m.View().Content, "BOARD") {
+		t.Fatal("Bereich noch da")
+	}
+	if m = press(t, m, "8"); m.tab == tabBoard {
+		t.Fatal("Taste 8 öffnet ihn")
+	}
+	if c := press(t, m, "esc").View().Content; strings.Contains(c, "PC-Licht") {
+		t.Fatal("steht noch auf der Startseite")
 	}
 }
