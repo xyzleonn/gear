@@ -8,9 +8,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"atk/internal/keyboard"
-	"atk/internal/mouse"
-	"atk/internal/preset"
+	"gear/internal/keyboard"
+	"gear/internal/mouse"
+	"gear/internal/preset"
 )
 
 func press(t *testing.T, m Model, keys ...string) Model {
@@ -52,6 +52,7 @@ func ready(t *testing.T) Model {
 		ms.set, _ = ms.set.WithDPI(i, 400*(i+1))
 	}
 	m := New()
+	m.home = false
 	n, _ := m.Update(loadedMsg{kb: kb, ms: ms})
 	return n.(Model)
 }
@@ -79,6 +80,12 @@ func TestEverythingFits(t *testing.T) {
 			if zoneMark.MatchString(s) {
 				t.Errorf("%s: Marken übrig", name)
 			}
+		}
+		check("Startseite", press(t, m, "esc"))
+		home := press(t, m, "esc")
+		sc := screen{Model: home, W: min(sz[0], maxW) - 4, H: min(sz[1], maxH) - 5}
+		if body, _ := sc.viewHome(); lipgloss.Height(body) > sc.H || strings.Contains(body, "…") {
+			t.Errorf("%v Startseite: abgeschnitten", sz)
 		}
 		for i, tab := range tabs {
 			m = press(t, m, string(rune('1'+i)))
@@ -401,5 +408,41 @@ func TestFactoryKeysAreKnown(t *testing.T) {
 	m.onRows, m.row = true, 2
 	if m = press(t, m, "enter"); m.kb.Keymap[0][0] != factory(m.cursor()) {
 		t.Fatal("nicht zurückgesetzt")
+	}
+}
+
+func TestHome(t *testing.T) {
+	m := ready(t)
+	m.home, m.at = true, 0
+	if m = press(t, m, "down", "down", "enter"); m.home || m.tab != tabMouse {
+		t.Fatal("Enter", m.home, m.tab)
+	}
+	if m = press(t, m, "esc"); !m.home || m.at != 2 {
+		t.Fatal("Esc", m.home, m.at)
+	}
+	if m = press(t, m, "up", "up", "up"); m.at != len(entries)-1 {
+		t.Fatal("oben geht es unten weiter", m.at)
+	}
+	if m = clickOn(t, m, "home:1"); m.home || m.tab != tabTrigger {
+		t.Fatal("Klick", m.home, m.tab)
+	}
+	// Eine Auswahl wird zuerst geleert.
+	if m = press(t, m, "w", "esc"); m.home || len(m.picked) != 0 {
+		t.Fatal("Auswahl", m.home, m.picked)
+	}
+	if m = clickOn(t, m, "start"); !m.home {
+		t.Fatal("Klick auf den Namen")
+	}
+	// Tasten der Bereiche aendern von hier aus nichts, SOCD schon.
+	before := m.kb.State
+	if m = press(t, m, "f", "x", "left", "9"); !m.home || m.kb.State != before {
+		t.Fatal("Startseite ändert etwas")
+	}
+	if m = press(t, m, "s"); m.kb.State == before {
+		t.Fatal("SOCD schaltet nicht")
+	}
+	n, _ := New().Update(loadedMsg{kerr: errors.New("weg"), merr: errors.New("weg")})
+	if c := size(n.(Model), 80, 24).View().Content; !strings.Contains(c, "nicht erreichbar") {
+		t.Fatal("fehlende Geräte nicht gezeigt")
 	}
 }

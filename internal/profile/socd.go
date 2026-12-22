@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"atk/internal/keyboard"
+	"gear/internal/keyboard"
 )
 
 // Der Schnellschalter merkt sich den zuletzt benutzten SOCD-Modus.

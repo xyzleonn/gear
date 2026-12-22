@@ -11,11 +11,11 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"atk/internal/device"
-	"atk/internal/keyboard"
-	"atk/internal/mouse"
-	"atk/internal/preset"
-	"atk/internal/profile"
+	"gear/internal/device"
+	"gear/internal/keyboard"
+	"gear/internal/mouse"
+	"gear/internal/preset"
+	"gear/internal/profile"
 )
 
 const (
@@ -79,6 +79,8 @@ type snapshot struct {
 // merkt sich den alten Stand und schreibt gebuendelt.
 type Model struct {
 	w, h       int
+	home       bool // Startseite
+	at         int  // Auswahl darauf
 	tab, row   int
 	kr, kc     int  // Cursor auf der Tastatur
 	onRows     bool // Regler statt Tastatur haben den Fokus
@@ -117,7 +119,7 @@ type Model struct {
 const reading = "Lese Geräte …"
 
 func New() Model {
-	return Model{w: 80, h: 24, picked: map[int]bool{}, parts: preset.Default, theme: -1, load: load, onRows: true,
+	return Model{home: true, w: 80, h: 24, picked: map[int]bool{}, parts: preset.Default, theme: -1, load: load, onRows: true,
 		zones: &zones{}, profiles: profile.List(), busy: true, status: reading}
 }
 
@@ -270,7 +272,7 @@ func (m *Model) flush() tea.Cmd {
 }
 
 func (m Model) animating() bool {
-	return m.tab == tabLight && m.kb != nil && !m.help && !m.blurred && m.picker == nil && moving(m.kb.Light.Effect())
+	return !m.home && m.tab == tabLight && m.kb != nil && !m.help && !m.blurred && m.picker == nil && moving(m.kb.Light.Effect())
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -417,6 +419,16 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case "?", "f1":
 		m.help = true
 		return m, nil
+	}
+	if m.home && s != "s" && s != "f5" {
+		return m.keyHome(s), nil
+	}
+	switch s {
+	case "esc":
+		if len(m.picked) == 0 { // sonst leert es erst die Auswahl
+			m.home = true
+			return m, nil
+		}
 	case "tab":
 		m.open((m.tab + 1) % len(tabs))
 		return m, nil
@@ -447,6 +459,7 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 }
 
 func (m *Model) open(tab int) {
+	m.home = false
 	m.tab, m.row = tab, 0
 	m.onRows = tab != tabTrigger && tab != tabMap
 }
@@ -520,6 +533,11 @@ func (m Model) click(msg tea.MouseClickMsg) (Model, tea.Cmd) {
 		return m, nil
 	}
 	switch kind {
+	case "home":
+		m.at = n
+		m.open(entries[n].tab)
+	case "start":
+		m.home = true
 	case "tab":
 		m.open(n)
 	case "help":

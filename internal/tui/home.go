@@ -1,0 +1,124 @@
+package tui
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"gear/internal/keyboard"
+	"gear/internal/mouse"
+	"gear/internal/preset"
+)
+
+// Die Startseite: Logo und eine Auswahl der Bereiche mit ihrem Stand.
+
+var logo = []string{
+	` ██████╗ ███████╗ █████╗ ██████╗ `,
+	`██╔════╝ ██╔════╝██╔══██╗██╔══██╗`,
+	`██║  ███╗█████╗  ███████║██████╔╝`,
+	`██║   ██║██╔══╝  ██╔══██║██╔══██╗`,
+	`╚██████╔╝███████╗██║  ██║██║  ██║`,
+	` ╚═════╝ ╚══════╝╚═╝  ╚═╝╚═╝  ╚═╝`,
+}
+
+type entry struct {
+	name, desc string
+	tab        int
+	state      func(screen) string
+}
+
+var entries = []entry{
+	{"Licht", "Effekte, Farben, einzelne Tasten", tabLight, func(s screen) string {
+		if s.kb == nil {
+			return s.absent(s.kerr)
+		}
+		return s.present(keyboard.EffectByID(s.kb.Light.Effect()).Name)
+	}},
+	{"Tastatur", "Auslösepunkt, Rapid Trigger, Belegung", tabTrigger, func(s screen) string {
+		if s.kb == nil {
+			return s.absent(s.kerr)
+		}
+		return s.present("RS6 Plus")
+	}},
+	{"Maus", "DPI, Abtastrate, Tasten", tabMouse, func(s screen) string {
+		if s.ms == nil {
+			return s.absent(s.merr)
+		}
+		return s.present(fmt.Sprintf("%s, Akku %d %%", s.mouseName(), s.ms.info.Battery))
+	}},
+	{"Extras", "SOCD, Win-Sperre, Totzonen", tabExtras, func(s screen) string {
+		if s.kb == nil {
+			return s.absent(s.kerr)
+		}
+		if s.kb.SOCD(keyA, keyD) != keyboard.SOCDOff {
+			return amber.Render("● ") + plain.Render("SOCD an")
+		}
+		return s.present("SOCD aus")
+	}},
+	{"Presets", "fertig für Spiel und Arbeit", tabPresets, func(s screen) string {
+		return dim.Render(fmt.Sprintf("  %d zur Auswahl", len(preset.All)))
+	}},
+	{"Profile", "eigene speichern und laden", tabProfiles, func(s screen) string {
+		return dim.Render(fmt.Sprintf("  %d gespeichert", len(s.profiles)))
+	}},
+}
+
+func (s screen) present(text string) string { return good.Render("● ") + plain.Render(text) }
+
+func (s screen) absent(err error) string {
+	if err == nil {
+		return dim.Render("○ lese …")
+	}
+	if errors.Is(err, mouse.ErrAsleep) {
+		return faint.Render("○ ") + dim.Render("schläft")
+	}
+	return faint.Render("○ ") + dim.Render("nicht erreichbar")
+}
+
+func (m Model) keyHome(s string) Model {
+	switch s {
+	case "up":
+		m.at = (m.at + len(entries) - 1) % len(entries)
+	case "down", "tab":
+		m.at = (m.at + 1) % len(entries)
+	case "enter", "right", "space":
+		m.open(entries[m.at].tab)
+	default:
+		if len(s) == 1 && s[0] >= '1' && int(s[0]-'1') < len(entries) {
+			m.at = int(s[0] - '1')
+			m.open(entries[m.at].tab)
+		}
+	}
+	return m
+}
+
+func (s screen) viewHome() (string, string) {
+	var out []string
+	mid := func(l string) { out = append(out, strings.Repeat(" ", max((s.W-ansi.StringWidth(l))/2, 0))+l) }
+	roomy := s.H >= 22
+	if roomy {
+		out = append(out, "")
+	}
+	// Farbverlauf in der Akzentfarbe von oben hell nach unten satt
+	for i, l := range logo {
+		mid(lipgloss.NewStyle().Foreground(lipgloss.Color(scale(s.accent, 1-0.09*float64(i)).String())).Render(l))
+	}
+	mid(dim.Render("deine Geräte an einem Ort"))
+	out = append(out, "")
+	const w = 76
+	for i, e := range entries {
+		mark, name, desc := "  ", plain, faint
+		if i == s.at {
+			mark, name, desc = s.acc.Render("▌ "), strong, dim
+		}
+		l := mark + s.acc.Render(fmt.Sprint(i+1)) + "  " + name.Render(pad(e.name, 10)) + desc.Render(pad(e.desc, 38))
+		mid(s.zones.mark(fmt.Sprint("home:", i), pad(l+e.state(s), w)))
+		if roomy {
+			out = append(out, "")
+		}
+	}
+	return strings.Join(out, "\n"), "↑↓ wählen · Enter öffnen · s SOCD · F5 neu lesen · q beenden"
+}

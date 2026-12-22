@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"atk/internal/hidraw"
+	"gear/internal/hidraw"
 )
 
 const (

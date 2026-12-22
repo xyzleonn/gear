@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"atk/internal/keyboard"
-	"atk/internal/mouse"
+	"gear/internal/keyboard"
+	"gear/internal/mouse"
 )
 
 var lim = keyboard.Limits{TravelMax: 3300, TravelMin: 50, RapidMax: 3300, RapidMin: 5}

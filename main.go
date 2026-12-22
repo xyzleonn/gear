@@ -11,42 +11,45 @@ import (
 	"strings"
 	"time"
 
-	"atk/internal/device"
-	"atk/internal/keyboard"
-	"atk/internal/mouse"
-	"atk/internal/preset"
-	"atk/internal/profile"
-	"atk/internal/tui"
+	"gear/internal/device"
+	"gear/internal/keyboard"
+	"gear/internal/mouse"
+	"gear/internal/preset"
+	"gear/internal/profile"
+	"gear/internal/tui"
 )
 
-const usage = `atk                          Oberfläche öffnen
-atk status                   Geräte anzeigen
-atk light effect NAME|NR     Effekt wählen (ohne Angabe: Liste)
-atk light color HEX          z. B. ff0044
-atk light brightness 0-100
-atk light speed 0-255
-atk mouse dpi WERT [STUFE]   ohne Stufe: die aktive
-atk mouse stage NR           DPI-Stufe aktivieren
-atk mouse rate HZ            125 bis 8000
-atk mouse liftoff MM         0.7 bis 1.7
-atk mouse debounce MS        0 1 2 4 8 15 20
-atk mouse sleep SEKUNDEN     30 bis 1800
-atk mouse motionsync|ripple|linefix on|off
-atk mouse button 2-6 NAME    ohne Name: Liste
-atk keyboard winlock on|off
-atk keyboard deadzone OBEN UNTEN   in mm, 0 bis 0.5
-atk socd toggle [--notify]   A + D schnell an/aus, z. B. als Hotkey
-atk socd [off|last|a|d|neutral]    ohne Angabe: Stand
-atk keyboard rate HZ         1000 bis 8000, Tastatur startet kurz neu
-atk theme [NAME]             Farbthema (ohne Name: Liste)
-atk preset [ID] [+dpi] [+win] [+socd]   ohne ID: Liste, +socd lässt SOCD an
-atk profile [NAME]           Profil laden (ohne Name: Liste)
-atk profile save NAME        aktuellen Stand speichern
-atk backup [DATEI]           alles sichern
-atk restore DATEI            Sicherung zurückspielen
+const usage = `gear                         Oberfläche öffnen
+gear status                  Geräte anzeigen
+gear light effect NAME|NR    Effekt wählen (ohne Angabe: Liste)
+gear light color HEX         z. B. ff0044
+gear light brightness 0-100
+gear light speed 0-255
+gear mouse dpi WERT [STUFE]  ohne Stufe: die aktive
+gear mouse stage NR          DPI-Stufe aktivieren
+gear mouse rate HZ           125 bis 8000
+gear mouse liftoff MM        0.7 bis 1.7
+gear mouse debounce MS       0 1 2 4 8 15 20
+gear mouse sleep SEKUNDEN    30 bis 1800
+gear mouse motionsync|ripple|linefix on|off
+gear mouse button 2-6 NAME   ohne Name: Liste
+gear keyboard winlock on|off
+gear keyboard deadzone OBEN UNTEN  in mm, 0 bis 0.5
+gear socd toggle [--notify]  A + D schnell an/aus, z. B. als Hotkey
+gear socd [off|last|a|d|neutral]   ohne Angabe: Stand
+gear keyboard rate HZ        1000 bis 8000, Tastatur startet kurz neu
+gear theme [NAME]            Farbthema (ohne Name: Liste)
+gear preset [ID] [+dpi] [+win] [+socd]  ohne ID: Liste, +socd lässt SOCD an
+gear profile [NAME]          Profil laden (ohne Name: Liste)
+gear profile save NAME       aktuellen Stand speichern
+gear backup [DATEI]          alles sichern
+gear restore DATEI           Sicherung zurückspielen
 `
 
 func main() {
+	if err := profile.Migrate(); err != nil {
+		fmt.Fprintln(os.Stderr, "Alte Profile nicht übernommen:", err)
+	}
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "Fehler:", err)
 		os.Exit(1)
@@ -85,7 +88,7 @@ func run(a []string) error {
 	case a[0] == "theme":
 		t, ok := preset.ThemeByName(strings.Join(a[1:], " "))
 		if !ok {
-			return errors.New("Farbthema unbekannt, Liste: atk theme")
+			return errors.New("Farbthema unbekannt, Liste: gear theme")
 		}
 		return changeKeyboard(func(s *keyboard.State) error { *s = t.Apply(*s); return nil })
 	case a[0] == "preset" && len(a) == 1:
@@ -214,7 +217,7 @@ func socd(a []string) error {
 	}
 	err := setSOCD(a, notify)
 	if err != nil && notify {
-		_ = exec.Command("notify-send", "-u", "critical", "-a", "atk", "SOCD nicht umgeschaltet", err.Error()).Run()
+		_ = exec.Command("notify-send", "-u", "critical", "-a", "gear", "SOCD nicht umgeschaltet", err.Error()).Run()
 	}
 	return err
 }
@@ -223,7 +226,7 @@ func setSOCD(a []string, notify bool) error {
 	change := func(s keyboard.State) (keyboard.State, error) { return s, nil }
 	switch {
 	case len(a) > 1:
-		return errors.New("erwartet: atk socd [toggle|off|last|a|d|neutral] [--notify]")
+		return errors.New("erwartet: gear socd [toggle|off|last|a|d|neutral] [--notify]")
 	case len(a) == 1 && (a[0] == "toggle" || a[0] == "on"):
 		change = func(s keyboard.State) (keyboard.State, error) {
 			if a[0] == "on" && s.SOCD(keyboard.KeyA, keyboard.KeyD) != keyboard.SOCDOff {
@@ -262,7 +265,7 @@ func setSOCD(a []string, notify bool) error {
 			if m.mode == s.SOCD(keyboard.KeyA, keyboard.KeyD) {
 				fmt.Println("SOCD A + D:", m.name)
 				if notify {
-					_ = exec.Command("notify-send", "-a", "atk", "-t", "1500", "SOCD A + D", m.name).Run()
+					_ = exec.Command("notify-send", "-a", "gear", "-t", "1500", "SOCD A + D", m.name).Run()
 				}
 			}
 		}
@@ -273,7 +276,7 @@ func setSOCD(a []string, notify bool) error {
 func applyPreset(a []string) error {
 	p, ok := preset.ByID(a[0])
 	if !ok {
-		return fmt.Errorf("Preset %q unbekannt, Liste: atk preset", a[0])
+		return fmt.Errorf("Preset %q unbekannt, Liste: gear preset", a[0])
 	}
 	parts := preset.Default
 	for _, x := range a[1:] {
@@ -348,7 +351,7 @@ func light(what, v string) error {
 				}
 			}
 			if !found {
-				return fmt.Errorf("Effekt %q unbekannt, Liste: atk light effect", v)
+				return fmt.Errorf("Effekt %q unbekannt, Liste: gear light effect", v)
 			}
 		default:
 			return fmt.Errorf("light %s gibt es nicht", what)

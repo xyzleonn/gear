@@ -10,9 +10,9 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"atk/internal/keyboard"
-	"atk/internal/mouse"
-	"atk/internal/preset"
+	"gear/internal/keyboard"
+	"gear/internal/mouse"
+	"gear/internal/preset"
 )
 
 const (
@@ -80,7 +80,7 @@ func (m Model) View() tea.View {
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
 	v.ReportFocus = true
-	v.WindowTitle = "ATK"
+	v.WindowTitle = "gear"
 	return v
 }
 
@@ -97,7 +97,7 @@ func (s screen) render() string {
 	edge := faint.Render
 	var b strings.Builder
 	// Kopf: Name links, Geraete rechts
-	name := s.acc.Bold(true).Render("ATK") + s.socdChip()
+	name := s.zones.mark("start", s.acc.Bold(true).Render("GEAR")) + s.socdChip()
 	dev := s.devices()
 	fill := s.W - ansi.StringWidth(name) - ansi.StringWidth(dev) - 3
 	b.WriteString(edge("╭─ ") + name + " " + edge(strings.Repeat("─", max(fill, 0))) + " " + dev + edge(" ╮") + "\n")
@@ -109,6 +109,9 @@ func (s screen) render() string {
 		body, help = s.body()
 	}
 	lines := []string{s.tabBar(), ""}
+	if s.home && !s.help {
+		lines[0] = ""
+	}
 	bl := strings.Split(strings.TrimRight(body, "\n"), "\n")
 	for i := range s.H {
 		l := ""
@@ -201,6 +204,9 @@ func (s screen) keysHelp(h string) string {
 }
 
 func (s screen) body() (string, string) {
+	if s.home {
+		return s.viewHome()
+	}
 	switch s.tab {
 	case tabLight:
 		return s.viewLight()
@@ -910,7 +916,7 @@ func (s screen) viewHelp() string {
 	return strings.Join([]string{
 		h("ÜBERALL"),
 		k("s", "SOCD für A + D sofort aus oder wieder ein, z. B. vor CS2"),
-		k("Tab, 1–7", "Bereich wechseln"),
+		k("Tab, 1–7 · Esc", "Bereich wechseln · zur Startseite"),
 		k("u", "letzte Änderung zurücknehmen, auch mehrfach"),
 		k("Maus", "Klick wählt und ändert, Rad blättert"),
 		k("F5 · q", "Geräte neu lesen · beenden"),

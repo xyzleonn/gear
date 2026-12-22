@@ -1,4 +1,4 @@
-module atk
+module gear
 
 go 1.27
 

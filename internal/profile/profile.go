@@ -11,8 +11,8 @@ import (
 	"regexp"
 	"strings"
 
-	"atk/internal/keyboard"
-	"atk/internal/mouse"
+	"gear/internal/keyboard"
+	"gear/internal/mouse"
 )
 
 type Keyboard struct {
@@ -93,7 +93,7 @@ func Dir() string {
 	if err != nil {
 		base = "."
 	}
-	return filepath.Join(base, "atk", "profile")
+	return filepath.Join(base, "gear", "profile")
 }
 
 var nameOK = regexp.MustCompile(`^[\p{L}\p{N}_-]{1,40}$`)
@@ -169,7 +169,7 @@ func Read(path string) (Profile, error) {
 		return p, fmt.Errorf("%s: %w", path, err)
 	}
 	if p.Version != 1 || p.Keyboard == nil && p.Mouse == nil {
-		return p, fmt.Errorf("%s ist kein atk-Profil", path)
+		return p, fmt.Errorf("%s ist kein gear-Profil", path)
 	}
 	return p, nil
 }

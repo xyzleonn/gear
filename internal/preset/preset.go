@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"atk/internal/keyboard"
-	"atk/internal/mouse"
+	"gear/internal/keyboard"
+	"gear/internal/mouse"
 )
 
 // Part waehlt, was ein Preset aendern darf.

@@ -7,7 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"atk/internal/keyboard"
+	"gear/internal/keyboard"
 )
 
 // input ist eine Texteingabe.

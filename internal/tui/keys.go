@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"atk/internal/keyboard"
+	"gear/internal/keyboard"
 )
 
 // ---- Auswahl

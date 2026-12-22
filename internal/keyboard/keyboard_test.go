@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"atk/internal/hidraw"
+	"gear/internal/hidraw"
 )
 
 type fake struct {

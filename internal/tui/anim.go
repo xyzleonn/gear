@@ -3,8 +3,8 @@ package tui
 import (
 	"math"
 
-	"atk/internal/keyboard"
-	"atk/internal/preset"
+	"gear/internal/keyboard"
+	"gear/internal/preset"
 )
 
 // moving nennt die Effekte, die sich bewegen. Die Vorschau ist angenaehert.

@@ -8,9 +8,9 @@ import (
 	"io/fs"
 	"time"
 
-	"atk/internal/keyboard"
-	"atk/internal/mouse"
-	"atk/internal/profile"
+	"gear/internal/keyboard"
+	"gear/internal/mouse"
+	"gear/internal/profile"
 )
 
 func Keyboard(fn func(*keyboard.Keyboard) error) error {

@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"atk/internal/device"
-	"atk/internal/keyboard"
+	"gear/internal/device"
+	"gear/internal/keyboard"
 )
 
 func keepKeyboard(t *testing.T) keyboard.State {

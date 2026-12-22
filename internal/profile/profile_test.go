@@ -2,10 +2,11 @@ package profile
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 
-	"atk/internal/keyboard"
-	"atk/internal/mouse"
+	"gear/internal/keyboard"
+	"gear/internal/mouse"
 )
 
 // Sicherungen von v1 kennen weder Extras noch Maustasten.
@@ -60,5 +61,41 @@ func TestRenameNeverOverwrites(t *testing.T) {
 	}
 	if _, err := os.Stat(Dir()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestMigrateCopiesOnce(t *testing.T) {
+	base := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", base)
+	if err := Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(base, "gear")); err == nil {
+		t.Fatal("ohne alten Ordner etwas angelegt")
+	}
+	old := filepath.Join(base, "atk", "profile", "gaming.json")
+	if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(old, []byte("eins"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(); err != nil || len(List()) != 1 {
+		t.Fatal(err, List())
+	}
+	path, _ := Path("gaming")
+	if err := os.WriteFile(path, []byte("neu"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := os.ReadFile(path)
+	b, _ := os.ReadFile(old)
+	if string(a) != "neu" || string(b) != "eins" {
+		t.Fatal("zweiter Lauf hat etwas geändert:", string(a), string(b))
+	}
+	if left, _ := filepath.Glob(filepath.Join(base, ".gear-*")); len(left) != 0 {
+		t.Fatal("Rest übrig", left)
 	}
 }
