@@ -13,6 +13,7 @@ import (
 
 	"gear/internal/aura"
 	"gear/internal/device"
+	"gear/internal/drives"
 	"gear/internal/keyboard"
 	"gear/internal/mouse"
 	"gear/internal/preset"
@@ -27,7 +28,8 @@ const (
 	tabExtras
 	tabPresets
 	tabProfiles
-	tabBoard // zuletzt: faellt ohne Controller weg
+	tabBoard  // letzter in der Leiste: faellt ohne Controller weg
+	tabDrives // nur ueber die Startseite
 )
 
 var tabs = []string{"LICHT", "AUSLÖSUNG", "BELEGUNG", "MAUS", "EXTRAS", "PRESETS", "PROFILE", "BOARD"}
@@ -99,6 +101,8 @@ type Model struct {
 	ms         *msState
 	board      *aura.Light // nil: kein Controller
 	kerr, merr error
+	drives     []drives.Drive
+	derr       error
 	profiles   []string
 
 	synced           *keyboard.State // zuletzt am Geraet bestaetigt
@@ -136,7 +140,7 @@ func Run() error {
 	return err
 }
 
-func (m Model) Init() tea.Cmd { return m.reload() }
+func (m Model) Init() tea.Cmd { return tea.Batch(m.reload(), listDrives, watchDrives()) }
 
 func (m Model) reload() tea.Cmd { return func() tea.Msg { return m.load() } }
 
@@ -345,6 +349,16 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 			return m, tea.Quit
 		}
 		return m, m.retry()
+	case drivesTick:
+		if m.home || m.tab == tabDrives {
+			return m, tea.Batch(listDrives, watchDrives())
+		}
+		return m, watchDrives()
+	case drivesMsg:
+		m.drives, m.derr = msg.list, msg.err
+		if m.tab == tabDrives {
+			m.row = min(m.row, max(len(m.slots())-1, 0))
+		}
 	case retryMsg:
 		if m.ms != nil || m.busy {
 			return m, m.retry()
@@ -365,7 +379,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 			// Anzeige und Geraet koennen auseinanderlaufen: neu lesen.
 			m.fail(msg.err)
 			m.busy, m.quitting = true, false
-			return m, m.reload()
+			return m, tea.Batch(m.reload(), listDrives)
 		}
 		if msg.kb != nil {
 			m.synced = msg.kb
@@ -385,6 +399,9 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		if m.quitting {
 			return m, tea.Quit
+		}
+		if m.tab == tabDrives {
+			return m, listDrives
 		}
 	case tea.PasteMsg:
 		m.paste(msg.Content)
@@ -464,11 +481,16 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			m.home = true
 			return m, nil
 		}
-	case "tab":
+	case "tab", "shift+tab":
+		if m.tab == tabDrives { // steht nicht in der Leiste
+			m.home = true
+			return m, nil
+		}
+		if s == "shift+tab" {
+			m.open((m.tab + len(m.tabs()) - 1) % len(m.tabs()))
+			return m, nil
+		}
 		m.open((m.tab + 1) % len(m.tabs()))
-		return m, nil
-	case "shift+tab":
-		m.open((m.tab + len(m.tabs()) - 1) % len(m.tabs()))
 		return m, nil
 	case "1", "2", "3", "4", "5", "6", "7", "8":
 		if n := int(s[0] - '1'); n < len(m.tabs()) {
@@ -541,6 +563,8 @@ func (m *Model) tabKey(s string) tea.Cmd {
 		return m.keyProfiles(s)
 	case tabBoard:
 		return m.keyPC(s)
+	case tabDrives:
+		return m.keyDrives(s)
 	}
 	return nil
 }
@@ -594,6 +618,12 @@ func (m Model) click(msg tea.MouseClickMsg) (Model, tea.Cmd) {
 		if again {
 			return press(tea.KeyEnter, "")
 		}
+	case "mount":
+		m.row = n
+		return press(tea.KeyEnter, "")
+	case "eject":
+		m.row = n
+		return press('a', "a")
 	case "less":
 		m.row, m.onRows = n, true
 		return press(tea.KeyLeft, "")

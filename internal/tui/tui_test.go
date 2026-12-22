@@ -9,6 +9,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"gear/internal/aura"
+	"gear/internal/drives"
 	"gear/internal/keyboard"
 	"gear/internal/mouse"
 	"gear/internal/preset"
@@ -105,6 +106,7 @@ func TestEverythingFits(t *testing.T) {
 				t.Errorf("%v Preset %s: %d Zeilen oder gekürzt", sz, preset.All[i].ID, h)
 			}
 		}
+		check("Laufwerke", withDrives(m))
 		check("PC-Farbe", press(t, m, "8", "down", "enter"))
 		check("Farbwähler", press(t, m, "1", "down", "enter"))
 		check("Effektliste", press(t, m, "1", "enter"))
@@ -477,5 +479,46 @@ func TestBoard(t *testing.T) {
 	}
 	if c := press(t, m, "esc").View().Content; strings.Contains(c, "PC-Licht") {
 		t.Fatal("steht noch auf der Startseite")
+	}
+}
+
+func withDrives(m Model) Model {
+	m.open(tabDrives)
+	n, _ := m.Update(drivesMsg{list: []drives.Drive{
+		{Path: "/dev/sdb", Name: "Intenso Speed Line"},
+		{Path: "/dev/sdc", Name: "SanDisk Ultra", Size: 64e9, Volumes: []drives.Volume{
+			{Path: "/dev/sdc1", Label: "Urlaubsfotos aus Norwegen 2026", FS: "exfat", Size: 60e9, Used: 30e9, Mounts: []string{"/run/media/leon/" + strings.Repeat("lang", 40)}},
+			{Path: "/dev/sdc2", FS: "ext4", Size: 4e9},
+			{Path: "/dev/sdc3", FS: "crypto_LUKS", Size: 4e9, Encrypted: true}}},
+	}})
+	return n.(Model)
+}
+
+func TestDrives(t *testing.T) {
+	m := withDrives(ready(t))
+	if len(m.slots()) != 4 || !strings.Contains(m.View().Content, "auswerfen") {
+		t.Fatal(len(m.slots()))
+	}
+	n, c := press(t, m, "down").Update(tea.KeyPressMsg{Code: 'a', Text: "a"})
+	if c == nil || !n.(Model).busy || !strings.Contains(n.(Model).status, "noch nicht abziehen") {
+		t.Fatal("Auswerfen startet nicht")
+	}
+	// Waehrend etwas laeuft, beginnt nichts Zweites.
+	if _, c := n.(Model).Update(tea.KeyPressMsg{Code: tea.KeyEnter}); c != nil {
+		t.Fatal("zweiter Vorgang gestartet")
+	}
+	n, _ = n.(Model).Update(doneMsg{note: "fertig"})
+	if n.(Model).busy {
+		t.Fatal("noch beschäftigt")
+	}
+	// Abgezogen: die Auswahl zeigt nicht ins Leere.
+	m = press(t, m, "down", "down", "down")
+	n, _ = m.Update(drivesMsg{})
+	m = press(t, n.(Model), "enter", "a")
+	if m.row != 0 || m.busy || !strings.Contains(m.View().Content, "Nichts eingesteckt") {
+		t.Fatal(m.row, m.busy)
+	}
+	if m = press(t, m, "tab"); !m.home {
+		t.Fatal("Tab führt nicht zur Startseite")
 	}
 }

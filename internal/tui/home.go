@@ -54,6 +54,18 @@ var entries = []entry{
 	{"PC-Licht", "Lüfter und Streifen am Mainboard", tabBoard, func(s screen) string {
 		return s.present(aura.EffectByID(s.board.Effect).Name)
 	}},
+	{"Laufwerke", "USB-Sticks und Speicherkarten", tabDrives, func(s screen) string {
+		n := 0
+		for _, d := range s.drives {
+			if d.Size > 0 {
+				n++
+			}
+		}
+		if n == 0 {
+			return dim.Render("○ nichts eingesteckt")
+		}
+		return s.present(fmt.Sprintf("%d eingesteckt", n))
+	}},
 	{"Extras", "SOCD, Win-Sperre, Totzonen", tabExtras, func(s screen) string {
 		if s.kb == nil {
 			return s.absent(s.kerr)
@@ -111,7 +123,7 @@ func (m Model) keyHome(s string) Model {
 func (s screen) viewHome() (string, string) {
 	var out []string
 	mid := func(l string) { out = append(out, strings.Repeat(" ", max((s.W-ansi.StringWidth(l))/2, 0))+l) }
-	roomy := s.H >= 24
+	roomy := s.H >= 26
 	if roomy {
 		out = append(out, "")
 	}

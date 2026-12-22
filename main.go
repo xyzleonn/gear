@@ -14,6 +14,7 @@ import (
 
 	"gear/internal/aura"
 	"gear/internal/device"
+	"gear/internal/drives"
 	"gear/internal/keyboard"
 	"gear/internal/mouse"
 	"gear/internal/preset"
@@ -33,6 +34,8 @@ gear board effect NAME|NR    ohne Angabe: Liste
 gear board brightness 0-100
 gear board apply             zuletzt eingestelltes Licht setzen
 gear board save              dauerhaft im Mainboard speichern
+gear drives                  USB-Sticks und Speicherkarten
+gear drives mount|eject NAME   Name, Label oder z. B. sdb1
 gear mouse dpi WERT [STUFE]  ohne Stufe: die aktive
 gear mouse stage NR          DPI-Stufe aktivieren
 gear mouse rate HZ           125 bis 8000
@@ -84,6 +87,8 @@ func run(a []string) error {
 		return nil
 	case a[0] == "light" && len(a) >= 3:
 		return light(a[1], strings.Join(a[2:], " "))
+	case a[0] == "drives":
+		return drivesCmd(a[1:])
 	case a[0] == "board":
 		return boardSet(a[1:])
 	case a[0] == "socd":
@@ -372,6 +377,66 @@ func light(what, v string) error {
 		fmt.Println(l)
 		return nil
 	})
+}
+
+func drivesCmd(a []string) error {
+	all, err := drives.List()
+	if err != nil {
+		return err
+	}
+	if len(a) == 0 {
+		if len(all) == 0 {
+			fmt.Println("Nichts eingesteckt.")
+		}
+		for _, d := range all {
+			fmt.Printf("%s  %s, %s\n", d.Path, d.Name, drives.Size(d.Size))
+			for _, v := range d.Volumes {
+				fmt.Printf("  %s  %s  %s  %s\n", v.Path, v.Label, v.FS, strings.Join(v.Mounts, " "))
+			}
+		}
+		return nil
+	}
+	if len(a) < 2 || a[0] != "mount" && a[0] != "eject" {
+		return errors.New("erwartet: gear drives [mount|eject NAME]")
+	}
+	want := strings.Join(a[1:], " ")
+	is := func(s string) bool { return s != "" && (s == want || s == "/dev/"+want) }
+	var hits []drives.Drive
+	var vols []drives.Volume
+	for _, d := range all {
+		var in []drives.Volume
+		for _, v := range d.Volumes {
+			if is(v.Path) || is(v.Label) {
+				in = append(in, v)
+			}
+		}
+		if is(d.Path) || is(d.Name) {
+			in = d.Volumes
+			hits = append(hits, d)
+		} else if len(in) > 0 {
+			hits = append(hits, d)
+		}
+		vols = append(vols, in...)
+	}
+	if a[0] == "eject" {
+		if len(hits) != 1 {
+			return fmt.Errorf("%q passt auf %d Laufwerke, Liste: gear drives", want, len(hits))
+		}
+		if err := drives.Eject(hits[0]); err != nil {
+			return err
+		}
+		fmt.Println(hits[0].Name, "kann jetzt abgezogen werden.")
+		return nil
+	}
+	if len(vols) != 1 {
+		return fmt.Errorf("%q passt auf %d Bereiche, Liste: gear drives", want, len(vols))
+	}
+	dir, err := drives.Mount(vols[0])
+	if err != nil {
+		return err
+	}
+	fmt.Println(dir)
+	return nil
 }
 
 func boardSet(a []string) error {

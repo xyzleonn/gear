@@ -182,6 +182,9 @@ func (s screen) mouseName() string {
 }
 
 func (s screen) tabBar() string {
+	if s.tab == tabDrives {
+		return s.acc.Bold(true).Render("LAUFWERKE")
+	}
 	var b strings.Builder
 	for i, t := range s.tabs() {
 		st := dim
@@ -222,6 +225,8 @@ func (s screen) body() (string, string) {
 		return s.viewPresets()
 	case tabBoard:
 		return s.viewBoard()
+	case tabDrives:
+		return s.viewDrives()
 	}
 	return s.viewProfiles()
 }
