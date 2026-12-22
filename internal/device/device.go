@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"time"
 
 	"atk/internal/keyboard"
 	"atk/internal/mouse"
@@ -40,28 +41,80 @@ func wrap(who string, err error) error {
 	return fmt.Errorf("%s: %w", who, err)
 }
 
+// ApplyKeyboard schreibt, was sich gegenueber base geaendert hat. Startet die
+// Tastatur dabei neu, wartet es und prueft die neue Abtastrate.
+func ApplyKeyboard(s, base keyboard.State) error {
+	restarted := false
+	err := Keyboard(func(k *keyboard.Keyboard) (err error) { restarted, err = k.Apply(s, base); return })
+	if err != nil || !restarted {
+		return err
+	}
+	for end := time.Now().Add(8 * time.Second); ; {
+		time.Sleep(700 * time.Millisecond)
+		var got keyboard.Extra
+		err := Keyboard(func(k *keyboard.Keyboard) (err error) { got, err = k.Extra(); return })
+		if err == nil && got == s.Extra {
+			return nil
+		}
+		if time.Now().After(end) {
+			if err == nil {
+				err = errors.New("Tastatur: neue Abtastrate wurde nicht übernommen")
+			}
+			return err
+		}
+	}
+}
+
+// ReadKeyboard liest den Stand, von dem aus geaendert wird.
+func ReadKeyboard() (keyboard.State, error) {
+	var s keyboard.State
+	err := Keyboard(func(k *keyboard.Keyboard) (err error) { s, err = k.State(); return })
+	return s, err
+}
+
+func ReadMouse() (mouse.Settings, error) {
+	var s mouse.Settings
+	err := Mouse(func(m *mouse.Mouse) (err error) { s, err = m.Settings(); return })
+	return s, err
+}
+
+func ApplyMouse(s mouse.Settings) error {
+	return Mouse(func(m *mouse.Mouse) error { return m.SetSettings(s) })
+}
+
 // Capture liest beide Geraete. Fehlt eins, enthaelt das Profil nur das
 // andere und err nennt den Grund.
 func Capture() (profile.Profile, error) {
 	var p profile.Profile
-	e1 := Keyboard(func(k *keyboard.Keyboard) (err error) { p.Keyboard, err = profile.FromKeyboard(k); return })
-	e2 := Mouse(func(m *mouse.Mouse) (err error) { p.Mouse, err = profile.FromMouse(m); return })
+	k, e1 := ReadKeyboard()
+	if e1 == nil {
+		p.Keyboard = profile.FromKeyboard(k)
+	}
+	m, e2 := ReadMouse()
+	if e2 == nil {
+		p.Mouse = profile.FromMouse(m)
+	}
 	return p, errors.Join(e1, e2)
 }
 
+// Apply spielt ein Profil ein; was darin fehlt, bleibt am Geraet unveraendert.
 func Apply(p profile.Profile) error {
 	var e1, e2 error
 	if p.Keyboard != nil {
-		e1 = Keyboard(p.Keyboard.Apply)
+		var base, want keyboard.State
+		if base, e1 = ReadKeyboard(); e1 == nil {
+			if want, e1 = p.Keyboard.Over(base); e1 == nil {
+				e1 = ApplyKeyboard(want, base)
+			}
+		}
 	}
 	if p.Mouse != nil {
-		e2 = Mouse(func(m *mouse.Mouse) error {
-			s, err := p.Mouse.Settings()
-			if err != nil {
-				return err
+		var s mouse.Settings
+		if s, e2 = ReadMouse(); e2 == nil {
+			if s, e2 = p.Mouse.Over(s); e2 == nil {
+				e2 = ApplyMouse(s)
 			}
-			return m.SetSettings(s)
-		})
+		}
 	}
 	return errors.Join(e1, e2)
 }

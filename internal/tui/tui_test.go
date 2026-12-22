@@ -10,6 +10,7 @@ import (
 
 	"atk/internal/keyboard"
 	"atk/internal/mouse"
+	"atk/internal/preset"
 )
 
 func press(t *testing.T, m Model, keys ...string) Model {
@@ -21,6 +22,9 @@ func press(t *testing.T, m Model, keys ...string) Model {
 			code := map[string]rune{"up": tea.KeyUp, "down": tea.KeyDown, "left": tea.KeyLeft, "right": tea.KeyRight,
 				"enter": tea.KeyEnter, "tab": tea.KeyTab, "esc": tea.KeyEscape, "space": tea.KeySpace}[k]
 			msg = tea.KeyPressMsg{Code: code}
+			if k == "space" {
+				msg.Text = " "
+			}
 		default:
 			msg = tea.KeyPressMsg{Code: []rune(k)[0], Text: k}
 		}
@@ -35,13 +39,15 @@ func ready(t *testing.T) Model {
 	if err != nil {
 		t.Fatal(err)
 	}
-	kb := &kbState{light: l, limits: keyboard.Limits{TravelMax: 3300, TravelMin: 50, TravelStep: 10, RapidMax: 3300, RapidMin: 5, RapidStep: 5}}
-	for i := range kb.travel {
-		kb.travel[i] = 1100
+	kb := &kbState{State: keyboard.State{Light: l, Extra: keyboard.Extra{Rate: 8000, DeadTop: 160, DeadBottom: 160}}, version: "2.01", limits: keyboard.Limits{TravelMax: 3300, TravelMin: 50, TravelStep: 10, RapidMax: 3300, RapidMin: 5, RapidStep: 5}}
+	for i := range kb.Travel {
+		kb.Travel[i] = 1100
 	}
 	ms := &msState{info: mouse.Info{CID: 2, MID: 44, Battery: 40}}
 	copy(ms.set.System[:], []byte{1, 0x54, 4, 0x51, 3, 0x52, 0, 0x55, 0, 0x55})
 	ms.set.LOD = [2]byte{4, 0x51}
+	copy(ms.set.Keys[:], []byte{1, 1, 0, 0x53, 1, 2, 0, 0x52, 1, 4, 0, 0x50, 1, 8, 0, 0x4c, 1, 16, 0, 0x44, 2, 1, 0, 0x52})
+	copy(ms.set.Adv[:], []byte{1, 0x54, 0, 0x55, 0x1e, 0x37, 0, 0x55, 0, 0x55})
 	for i := range 4 {
 		ms.set, _ = ms.set.WithDPI(i, 400*(i+1))
 	}
@@ -50,34 +56,205 @@ func ready(t *testing.T) Model {
 	return n.(Model)
 }
 
-func TestEveryTabFits80x24(t *testing.T) {
-	m := ready(t)
-	for i := range tabs {
-		s := m.View().Content
-		if w, h := lipgloss.Size(s); w > 90 || h > 26 {
-			t.Errorf("%s: %dx%d", tabs[i], w, h)
+func size(m Model, w, h int) Model {
+	n, _ := m.Update(tea.WindowSizeMsg{Width: w, Height: h})
+	return n.(Model)
+}
+
+// Jeder Bereich und jedes Fenster muss genau in den Rahmen passen.
+func TestEverythingFits(t *testing.T) {
+	for _, sz := range [][2]int{{80, 24}, {100, 30}, {118, 36}, {200, 60}} {
+		m := size(ready(t), sz[0], sz[1])
+		m.profiles = []string{"gaming", "arbeit"}
+		check := func(name string, m Model) {
+			s := m.View().Content
+			for i, l := range strings.Split(s, "\n") {
+				if w := lipgloss.Width(l); w > sz[0] {
+					t.Errorf("%v %s Zeile %d: Breite %d", sz, name, i, w)
+				}
+			}
+			if h := lipgloss.Height(s); h > sz[1] {
+				t.Errorf("%v %s: Höhe %d", sz, name, h)
+			}
+			if zoneMark.MatchString(s) {
+				t.Errorf("%s: Marken übrig", name)
+			}
 		}
-		m = press(t, m, "tab")
+		for i, tab := range tabs {
+			m = press(t, m, string(rune('1'+i)))
+			check(tab, m)
+			body, _ := (screen{Model: m, W: min(sz[0], maxW) - 4, H: min(sz[1], maxH) - 5}).body()
+			if h := lipgloss.Height(strings.TrimRight(body, "\n")); h > min(sz[1], maxH)-5 {
+				t.Errorf("%v %s: Inhalt %d Zeilen, abgeschnitten", sz, tab, h)
+			}
+		}
+		for i := range preset.All { // laengster Text darf nichts verdraengen
+			m.tab, m.row = tabPresets, i
+			sc := screen{Model: m, W: min(sz[0], maxW) - 4, H: min(sz[1], maxH) - 5}
+			body, _ := sc.viewPresets()
+			if h := lipgloss.Height(strings.TrimRight(body, "\n")); h > sc.H || strings.Contains(body, "…") {
+				t.Errorf("%v Preset %s: %d Zeilen oder gekürzt", sz, preset.All[i].ID, h)
+			}
+		}
+		check("Farbwähler", press(t, m, "1", "down", "enter"))
+		check("Effektliste", press(t, m, "1", "enter"))
+		check("Belegung", press(t, m, "2", "b"))
+		check("Hilfe", press(t, m, "?"))
+		check("Löschen", press(t, m, "6", "x"))
+	}
+	if !strings.Contains(size(ready(t), 60, 20).View().Content, "zu klein") {
+		t.Error("kleines Fenster nicht gemeldet")
 	}
 }
 
-func TestLightKeysChangeState(t *testing.T) {
+func TestLightKeysChangeStateAndUndo(t *testing.T) {
 	m := press(t, ready(t), "right")
-	if m.kb.light.Effect() != 3 || m.pending["licht"] == nil {
-		t.Fatal(m.kb.light)
+	if m.kb.Light.Effect() != 3 || !m.dirtyKb || m.dirtyMs {
+		t.Fatal(m.kb.Light)
 	}
-	m = press(t, m, "down", "enter", "f", "f", "0", "0", "4", "4")
-	m.busy = true // nicht wirklich schreiben
+	m = press(t, m, "down", "enter", "f", "f", "0", "0", "4", "4", "enter")
+	if m.kb.Light.Color() != [3]byte{255, 0, 0x44} || m.modal() {
+		t.Fatal(m.kb.Light)
+	}
+	m = press(t, m, "u")
+	if m.kb.Light.Color() != [3]byte{0x73, 0x53, 0x3d} || m.kb.Light.Effect() != 3 {
+		t.Fatal("erster Schritt", m.kb.Light)
+	}
+	if m = press(t, m, "u", "u"); m.kb.Light.Effect() != 2 {
+		t.Fatal("zweiter Schritt", m.kb.Light)
+	}
+}
+
+func TestPresetAppliesOnlyChosenPartsAndUndoes(t *testing.T) {
+	m := press(t, ready(t), "5")
+	kb, ms := m.kb.State, m.ms.set
 	m = press(t, m, "enter")
-	if m.kb.light.Color() != [3]byte{255, 0, 0x44} || m.input != nil {
-		t.Fatal(m.kb.light)
+	if m.kb.Rapid[16+15].On != true || m.ms.set.Rate() != 2000 || m.ms.set.DPI != ms.DPI || m.kb.Extra != kb.Extra || !m.dirtyKb || !m.dirtyMs {
+		t.Fatal("Preset falsch angewendet")
+	}
+	m = press(t, m, "u")
+	if m.kb.State != kb || m.ms.set != ms {
+		t.Fatal("nicht vollständig zurückgenommen")
+	}
+	m = press(t, m, "l", "t", "m", "d", "enter") // nur noch DPI
+	if x, _ := m.ms.set.StageDPI(3); m.kb.State != kb || x != 800 || m.ms.set.Adv != ms.Adv {
+		t.Fatal("abgewählte Teile geändert", x)
+	}
+}
+
+func TestMissingMouseIsReportedOnPreset(t *testing.T) {
+	m := ready(t)
+	m.ms = nil
+	m = press(t, m, "5", "enter")
+	n, _ := m.Update(doneMsg{note: "Gespeichert."})
+	if m = n.(Model); !m.bad || !strings.Contains(m.status, "Maus") {
+		t.Fatal(m.status)
+	}
+}
+
+func clickOn(t *testing.T, m Model, id string) Model {
+	t.Helper()
+	_ = m.View()
+	for _, r := range m.zones.rects {
+		if r.id == id {
+			n, _ := m.Update(tea.MouseClickMsg{X: r.to - 1, Y: r.y, Button: tea.MouseLeft})
+			return n.(Model)
+		}
+	}
+	t.Fatalf("%s nicht anklickbar", id)
+	return m
+}
+
+func TestClicks(t *testing.T) {
+	for _, sz := range [][2]int{{80, 24}, {150, 50}} {
+		m := size(ready(t), sz[0], sz[1])
+		m = clickOn(t, m, "bar:3")
+		if m.kb.Light.Speed() != 255 {
+			t.Fatal("Tempo", m.kb.Light.Speed())
+		}
+		m = clickOn(t, clickOn(t, m, "row:1"), "row:1")
+		m = clickOn(t, clickOn(t, m, "swatch:0"), "ok")
+		if m.kb.Light.Color() != [3]byte{255, 0, 0} {
+			t.Fatal("Palette", m.kb.Light)
+		}
+		m = clickOn(t, clickOn(t, m, "tab:1"), "key:201")
+		if m.cursor().Label != "A" {
+			t.Fatal("Taste", m.cursor())
+		}
+		m = clickOn(t, clickOn(t, m, "tab:2"), "more:0")
+		if m.ms.set.Rate() != 2000 {
+			t.Fatal("Rate", m.ms.set.Rate())
+		}
+	}
+}
+
+func TestFnLayerAndMouseButton(t *testing.T) {
+	m := press(t, ready(t), "2", "e", "b", "l", "a", "u", "t", "e", "r", "enter")
+	if m.kb.Keymap[1][0].String() != "lauter" || m.kb.Keymap[0][0] != (keyboard.Action{}) {
+		t.Fatal(m.kb.Keymap[1][0])
+	}
+	m = press(t, m, "3")
+	for range stageRow + 4 {
+		m = press(t, m, "down")
+	}
+	m = press(t, m, "enter", "a", "u", "s", "enter")
+	if m.ms.set.Button(1) != "Aus" || m.ms.set.Button(0) != "Linksklick" {
+		t.Fatal(m.ms.set.Button(1))
+	}
+}
+
+func TestPairedKeyIsExplained(t *testing.T) {
+	m := ready(t)
+	m.kb.Pairs[0] = keyboard.Pair{Mode: 2, A: 0, B: 1}
+	m = press(t, m, "2", "+")
+	if !m.bad || m.kb.Travel[0] != 1100 || !strings.Contains(m.View().Content, "SOCD mit 1") {
+		t.Fatal(m.status)
+	}
+	m = press(t, m, "right", "right", "space", "left", "space", "+") // 2 und gesperrte 1
+	if m.bad || m.kb.Travel[1] != 1100 || m.kb.Travel[2] != 1150 {
+		t.Fatal(m.status, m.kb.Travel[:3])
+	}
+}
+
+func TestProfileDeleteNeedsYes(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	m := ready(t)
+	m.profiles = []string{"gaming"}
+	m = press(t, m, "6", "x", "n")
+	if m.modal() || m.status != "Abgebrochen." || len(m.profiles) != 1 {
+		t.Fatal(m.status)
+	}
+}
+
+func TestSleepingMouseIsRetried(t *testing.T) {
+	m := ready(t)
+	n, c := m.Update(loadedMsg{kb: m.kb, merr: mouse.ErrAsleep})
+	m = n.(Model)
+	if c == nil || m.ms != nil {
+		t.Fatal("kein neuer Versuch")
+	}
+	n, _ = m.Update(mouseMsg{ms: &msState{}})
+	if n.(Model).ms == nil {
+		t.Fatal("aufgewachte Maus nicht übernommen")
 	}
 }
 
 func TestQWhileTypingIsText(t *testing.T) {
 	m := press(t, ready(t), "2", "b", "q")
-	if m.input == nil || m.input.value != "q" || m.quitting {
+	if m.list == nil || m.list.filter != "q" || m.quitting {
 		t.Fatal("q beendet während der Eingabe")
+	}
+}
+
+func TestHSVRoundTrip(t *testing.T) {
+	for _, c := range append([]keyboard.RGB{{1, 2, 3}, {0x73, 0x53, 0x3d}, {}}, palette...) {
+		h, s, v := toHSV(c)
+		got := hsv(h, s, v)
+		for i := range c {
+			if d := int(got[i]) - int(c[i]); d > 1 || d < -1 {
+				t.Errorf("%v -> %v", c, got)
+			}
+		}
 	}
 }
 
@@ -101,13 +278,13 @@ func TestKeyNavigationReachesEveryKey(t *testing.T) {
 
 func TestTravelOnlyForPickedKeys(t *testing.T) {
 	m := press(t, ready(t), "2", "space", "right", "space", "+")
-	if m.kb.travel[0] != 1150 || m.kb.travel[1] != 1150 || m.kb.travel[2] != 1100 {
-		t.Fatal(m.kb.travel[:3])
+	if m.kb.Travel[0] != 1150 || m.kb.Travel[1] != 1150 || m.kb.Travel[2] != 1100 {
+		t.Fatal(m.kb.Travel[:3])
 	}
 }
 
 func TestMouseStage(t *testing.T) {
-	m := press(t, ready(t), "3", "down", "down", "down", "space")
+	m := press(t, ready(t), "3", "down", "down", "down", "down", "down", "down", "down", "down", "space")
 	if m.ms.set.Active() != 0 {
 		t.Fatal(m.ms.set.Active())
 	}
@@ -125,7 +302,7 @@ func TestErrorReloadsAndMissingDevicesRender(t *testing.T) {
 	for range tabs {
 		m = press(t, m, "right", "enter", "f", "+", "r", "tab")
 		_ = m.View()
-		m.input = nil
+		m.closeModal()
 	}
 }
 

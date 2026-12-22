@@ -82,30 +82,63 @@ var hidNames = func() map[byte]string {
 	return m
 }()
 
+// special: Medien- und Systemtasten sowie die Lichttasten der Fn-Ebene.
+var special = []struct {
+	A    Action
+	Name string
+}{
+	{Action{0, 0xa8}, "stumm"}, {Action{0, 0xa9}, "lauter"}, {Action{0, 0xaa}, "leiser"},
+	{Action{0, 0xae}, "play/pause"}, {Action{0, 0xab}, "nächster titel"}, {Action{0, 0xac}, "voriger titel"},
+	{Action{0, 0xad}, "stopp"}, {Action{0, 0xb2}, "rechner"}, {Action{0, 0xb1}, "mail"},
+	{Action{0, 0xb5}, "browser start"}, {Action{0, 0xb6}, "browser zurück"}, {Action{0, 0xb7}, "browser vor"},
+	{Action{0x78, 0x20}, "licht an/aus"}, {Action{0x78, 0x21}, "effekt vor"}, {Action{0x78, 0x22}, "effekt zurück"},
+	{Action{0x78, 0x23}, "farbe vor"}, {Action{0x78, 0x24}, "farbe zurück"},
+	{Action{0x78, 0x27}, "licht heller"}, {Action{0x78, 0x28}, "licht dunkler"},
+	{Action{0x78, 0x29}, "licht schneller"}, {Action{0x78, 0x2a}, "licht langsamer"},
+	{Action{0x52, 0x21}, "fn"},
+	{Action{0, 1}, "durchreichen"}, {Action{}, "none"},
+}
+
+// ActionNames nennt alle waehlbaren Belegungen, Tasten zuerst.
+func ActionNames() []string {
+	var out []string
+	for id := range 256 {
+		if n := hidNames[byte(id)]; n != "" {
+			out = append(out, n)
+		}
+	}
+	for _, s := range special {
+		out = append(out, s.Name)
+	}
+	return out
+}
+
 func (a Action) String() string {
-	switch {
-	case a == Action{0, 0}:
-		return "none"
-	case a == Action{0, 1}:
-		return "durchreichen"
-	case a[0] == 0 && hidNames[a[1]] != "":
+	for _, s := range special {
+		if s.A == a {
+			return s.Name
+		}
+	}
+	if a[0] == 0 && hidNames[a[1]] != "" {
 		return hidNames[a[1]]
 	}
 	return fmt.Sprintf("spezial:%02x%02x", a[0], a[1])
 }
 
-// ParseAction versteht Tastennamen wie "a", "f5", "lctrl" oder "none".
+// ParseAction versteht die Namen aus ActionNames.
 func ParseAction(s string) (Action, error) {
 	s = strings.ToLower(strings.TrimSpace(s))
-	if s == "none" {
-		return Action{}, nil
+	for _, x := range special {
+		if x.Name == s {
+			return x.A, nil
+		}
 	}
 	for id, n := range hidNames {
 		if n == s {
 			return Action{0, id}, nil
 		}
 	}
-	return Action{}, fmt.Errorf("unbekannte Taste %q (Beispiele: a, f5, esc, lctrl, pgup, none)", s)
+	return Action{}, fmt.Errorf("unbekannte Taste %q (Beispiele: a, f5, esc, lctrl, lauter, none)", s)
 }
 
 // ParseColor versteht "ff0044" und "#ff0044".

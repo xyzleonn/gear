@@ -107,8 +107,8 @@ func (k *Keyboard) Light() (Light, error) {
 	return l, nil
 }
 
-// SetLight setzt das Licht und prueft es durch Zuruecklesen. Ob die Tastatur
-// den Wert auch ohne Strom behaelt, ist nicht geprueft.
+// SetLight setzt das Licht und prueft es durch Zuruecklesen. Die Tastatur
+// behaelt den Wert auch ohne Strom.
 func (k *Keyboard) SetLight(l Light) error {
 	p := l.raw
 	p[0], p[1] = cmdSetLight, subLight

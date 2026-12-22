@@ -15,6 +15,8 @@ type dev struct {
 	keymap  [Layers * Slots * 2]byte
 	saved   bool
 	flashes []byte
+	extra   map[byte][]byte
+	pair    []byte // Eintrag 0 ab Byte 7
 }
 
 func (d *dev) Exchange(out []byte, w time.Duration, match func([]byte) bool) ([]byte, error) {
@@ -47,6 +49,15 @@ func (d *dev) Exchange(out []byte, w time.Duration, match func([]byte) bool) ([]
 		}
 	case p[0] == cmdSetValue && p[2] == subSaveColors:
 		d.saved = true
+	case p[0] == cmdGetValue && p[2] == subPair:
+		copy(r[7:], []byte{0, 0xff, 5, 0xdc, 1, 0, 0xff, 0xff, 0xff, 0xff})
+		if p[6] == 0 && d.pair != nil {
+			copy(r[7:], d.pair)
+		}
+	case p[0] == cmdGetValue && d.extra[p[2]] != nil:
+		copy(r[3:], d.extra[p[2]])
+	case p[0] == cmdSetValue && (d.extra[p[2]] != nil || p[2] == subRestart):
+		d.extra[p[2]] = bytes.Clone(p[3:8])
 	case p[0] == cmdGetValue && p[2] == subLimits:
 		copy(r[3:], []byte{0x0e, 0x10, 0, 100, 0, 10, 0x09, 0xc4, 0, 10, 0, 10})
 	case p[0] == cmdGetValue && (p[2] == subTravel || p[2] == subRapid):
@@ -72,7 +83,8 @@ func (d *dev) Exchange(out []byte, w time.Duration, match func([]byte) bool) ([]
 }
 
 func newDev() (*dev, *Keyboard) {
-	d := &dev{fake: *newFake()}
+	d := &dev{fake: *newFake(), extra: map[byte][]byte{
+		subFeature: {0, 0, 0, 0, 1}, subDeadZone: {0, 160, 0, 160, 0}, subReportRate: {0, 0, 0, 0, 0}}}
 	for i := range Slots {
 		copy(d.travel[2*i:], []byte{0x04, 0x4c})
 		copy(d.rapid[5*i:], []byte{1, 4, 0x1a, 4, 0x1a})
@@ -157,5 +169,66 @@ func TestLayout(t *testing.T) {
 	}
 	if len(seen) != 68 {
 		t.Errorf("%d Tasten statt 68", len(seen))
+	}
+}
+
+func TestExtraRoundTrip(t *testing.T) {
+	d, k := newDev()
+	e, err := k.Extra()
+	if err != nil || e.Rate != 8000 || e.WinLock() || e.DeadTop != 160 {
+		t.Fatal(e, err)
+	}
+	n := e.WithWinLock(true)
+	n.DeadBottom = 200
+	if again, err := k.SetExtra(n); err != nil || again {
+		t.Fatal(again, err)
+	}
+	if !bytes.Equal(d.extra[subFeature], []byte{0, 0, 0, 1, 1}) || d.extra[subRestart] != nil {
+		t.Fatal(d.extra)
+	}
+	n.Rate = 1000
+	if again, err := k.SetExtra(n); err != nil || !again || d.extra[subReportRate][0] != 3 || d.extra[subRestart][0] != 1 {
+		t.Fatal(again, err, d.extra)
+	}
+	n.Rate, n.DeadTop = 1000, 900
+	if _, err := k.SetExtra(n); err == nil {
+		t.Fatal("zu große Totzone angenommen")
+	}
+	n.DeadTop, n.Rate = 160, 1234
+	if _, err := k.SetExtra(n); err == nil {
+		t.Fatal("falsche Rate angenommen")
+	}
+}
+
+// Bytes einer echten RS6 Plus mit SOCD auf A und D.
+func TestPairedKeysAreNotWritten(t *testing.T) {
+	d, k := newDev()
+	d.pair = []byte{2, 0, 5, 0xe6, 0, 1, 2, 1, 2, 3}
+	base, err := k.State()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, ok := base.Pairs.Find(33)
+	if !ok || p.A != 31 || p.B != 33 || p.Name() != "SOCD" {
+		t.Fatal(p, ok)
+	}
+	if _, ok := base.Pairs.Find(32); ok {
+		t.Fatal("S ist nicht gepaart")
+	}
+	s := base
+	s.Travel[31], s.Travel[32] = 2000, 2000
+	if _, err := k.Apply(s, base); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := k.Travel(); got[31] != base.Travel[31] || got[32] != 2000 {
+		t.Fatal(got[31], got[32])
+	}
+}
+
+func TestActionNamesParse(t *testing.T) {
+	for _, n := range ActionNames() {
+		if a, err := ParseAction(n); err != nil || a.String() != n {
+			t.Errorf("%q -> %v %v", n, a, err)
+		}
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"atk/internal/device"
 	"atk/internal/keyboard"
 	"atk/internal/mouse"
+	"atk/internal/preset"
 	"atk/internal/profile"
 	"atk/internal/tui"
 )
@@ -26,6 +27,15 @@ atk mouse dpi WERT [STUFE]   ohne Stufe: die aktive
 atk mouse stage NR           DPI-Stufe aktivieren
 atk mouse rate HZ            125 bis 8000
 atk mouse liftoff MM         0.7 bis 1.7
+atk mouse debounce MS        0 1 2 4 8 15 20
+atk mouse sleep SEKUNDEN     30 bis 1800
+atk mouse motionsync|ripple|linefix on|off
+atk mouse button 2-6 NAME    ohne Name: Liste
+atk keyboard winlock on|off
+atk keyboard deadzone OBEN UNTEN   in mm, 0 bis 0.5
+atk keyboard rate HZ         1000 bis 8000, Tastatur startet kurz neu
+atk theme [NAME]             Farbthema (ohne Name: Liste)
+atk preset [ID] [+dpi] [+win]      Preset (ohne ID: Liste)
 atk profile [NAME]           Profil laden (ohne Name: Liste)
 atk profile save NAME        aktuellen Stand speichern
 atk backup [DATEI]           alles sichern
@@ -59,6 +69,33 @@ func run(a []string) error {
 		return nil
 	case a[0] == "light" && len(a) >= 3:
 		return light(a[1], strings.Join(a[2:], " "))
+	case a[0] == "keyboard" && len(a) >= 2:
+		return keyboardSet(a[1:])
+	case a[0] == "theme" && len(a) == 1:
+		for _, t := range preset.Themes {
+			fmt.Println(t.Name)
+		}
+		return nil
+	case a[0] == "theme":
+		t, ok := preset.ThemeByName(strings.Join(a[1:], " "))
+		if !ok {
+			return errors.New("Farbthema unbekannt, Liste: atk theme")
+		}
+		return changeKeyboard(func(s *keyboard.State) error { *s = t.Apply(*s); return nil })
+	case a[0] == "preset" && len(a) == 1:
+		for _, p := range preset.All {
+			fmt.Printf("%-9s %-20s %s\n", p.ID, p.Name, p.Desc)
+		}
+		return nil
+	case a[0] == "preset":
+		return applyPreset(a[1:])
+	case a[0] == "mouse" && arg(1) == "button" && len(a) <= 3:
+		for _, f := range mouse.Functions {
+			fmt.Println(f.Name)
+		}
+		return nil
+	case a[0] == "mouse" && arg(1) == "button":
+		return mouseSet("button", strings.Join(a[3:], " "), a[2])
 	case a[0] == "mouse" && (len(a) == 3 || len(a) == 4 && a[1] == "dpi"):
 		return mouseSet(a[1], a[2], arg(3))
 	case a[0] == "profile" && len(a) == 1:
@@ -100,6 +137,100 @@ func number(s string, lo, hi int) (int, error) {
 		return 0, fmt.Errorf("%q: Zahl von %d bis %d erwartet", s, lo, hi)
 	}
 	return n, nil
+}
+
+func onOff(v string) (bool, error) {
+	switch strings.ToLower(v) {
+	case "on", "an", "1":
+		return true, nil
+	case "off", "aus", "0":
+		return false, nil
+	}
+	return false, fmt.Errorf("%q: on oder off erwartet", v)
+}
+
+func millimeter(v string) (uint16, error) {
+	f, err := strconv.ParseFloat(strings.Replace(v, ",", ".", 1), 64)
+	if err != nil || !(f >= 0 && f <= 10) {
+		return 0, fmt.Errorf("%q ist kein Wert in mm", v)
+	}
+	return uint16(f*1000 + 0.5), nil
+}
+
+// changeKeyboard liest den Stand, aendert ihn und schreibt den Unterschied.
+func changeKeyboard(fn func(*keyboard.State) error) error {
+	base, err := device.ReadKeyboard()
+	if err != nil {
+		return err
+	}
+	s := base
+	if err := fn(&s); err != nil {
+		return err
+	}
+	return device.ApplyKeyboard(s, base)
+}
+
+func keyboardSet(a []string) error {
+	return changeKeyboard(func(s *keyboard.State) (err error) {
+		switch {
+		case a[0] == "winlock" && len(a) == 2:
+			on, err := onOff(a[1])
+			s.Extra = s.Extra.WithWinLock(on)
+			return err
+		case a[0] == "deadzone" && len(a) == 3:
+			var e2 error
+			s.Extra.DeadTop, err = millimeter(a[1])
+			s.Extra.DeadBottom, e2 = millimeter(a[2])
+			return errors.Join(err, e2)
+		case a[0] == "rate" && len(a) == 2:
+			s.Extra.Rate, err = number(a[1], 1000, 8000)
+			return err
+		}
+		return errors.New("erwartet: winlock on|off, deadzone OBEN UNTEN oder rate HZ")
+	})
+}
+
+func applyPreset(a []string) error {
+	p, ok := preset.ByID(a[0])
+	if !ok {
+		return fmt.Errorf("Preset %q unbekannt, Liste: atk preset", a[0])
+	}
+	parts := preset.Default
+	for _, x := range a[1:] {
+		switch x {
+		case "+dpi":
+			parts |= preset.DPI
+		case "+win":
+			parts |= preset.WinLock
+		default:
+			return fmt.Errorf("%q unbekannt, möglich sind +dpi und +win", x)
+		}
+	}
+	e1 := device.Keyboard(func(k *keyboard.Keyboard) error {
+		lim, err := k.Limits()
+		if err != nil {
+			return err
+		}
+		base, err := k.State()
+		if err != nil {
+			return err
+		}
+		_, err = k.Apply(p.Keyboard(base, lim, parts), base)
+		return err
+	})
+	if e1 == nil {
+		fmt.Println("Tastatur:", p.Name)
+	}
+	s, e2 := device.ReadMouse()
+	if e2 == nil {
+		if s, e2 = p.Mouse(s, parts); e2 == nil {
+			e2 = device.ApplyMouse(s)
+		}
+	}
+	if e2 == nil {
+		fmt.Println("Maus:", p.Name)
+	}
+	return errors.Join(e1, e2)
 }
 
 func light(what, v string) error {
@@ -176,6 +307,33 @@ func mouseSet(what, v, stage string) error {
 			if n, err = number(v, 125, 8000); err == nil {
 				s, err = s.WithRate(n)
 			}
+		case "debounce":
+			var n int
+			if n, err = number(v, 0, 20); err == nil {
+				s, err = s.WithDebounce(n)
+			}
+		case "sleep":
+			var n int
+			if n, err = number(v, 30, 1800); err == nil {
+				s, err = s.WithSleep(n)
+			}
+		case "motionsync", "ripple", "linefix":
+			var on bool
+			if on, err = onOff(v); err == nil {
+				switch what {
+				case "motionsync":
+					s = s.WithMotionSync(on)
+				case "ripple":
+					s = s.WithRipple(on)
+				default:
+					s = s.WithLineFix(on)
+				}
+			}
+		case "button":
+			var n int
+			if n, err = number(stage, 2, mouse.Buttons); err == nil {
+				s, err = s.WithButton(n-1, v)
+			}
 		case "liftoff":
 			var f float64
 			if f, err = strconv.ParseFloat(strings.Replace(v, ",", ".", 1), 64); err == nil {
@@ -205,6 +363,10 @@ func printMouse(s mouse.Settings) {
 		}
 		fmt.Printf(" %d%s", x, mark)
 	}
+	fmt.Printf("\n  Entprellen %d ms, Schlaf %d s, Motion Sync %t, Ripple %t, Linie %t\n ", s.Debounce(), s.Sleep(), s.MotionSync(), s.Ripple(), s.LineFix())
+	for i := range mouse.Buttons {
+		fmt.Printf(" %d=%s", i+1, s.Button(i))
+	}
 	fmt.Println()
 }
 
@@ -225,6 +387,11 @@ func status() error {
 		fmt.Printf("Tastatur ATK RS6 Plus, Firmware %s\n  %s: %s\n  Auslösepunkt %.2f–%.2f mm, Rapid Trigger %.2f–%.2f mm\n", v,
 			keyboard.EffectByID(l.Effect()).Name, l,
 			float64(lim.TravelMin)/1000, float64(lim.TravelMax)/1000, float64(lim.RapidMin)/1000, float64(lim.RapidMax)/1000)
+		e, err := k.Extra()
+		if err != nil {
+			return err
+		}
+		fmt.Printf("  %d Hz, Totzonen %.2f/%.2f mm, Win-Sperre %t\n", e.Rate, float64(e.DeadTop)/1000, float64(e.DeadBottom)/1000, e.WinLock())
 		return nil
 	})
 	e2 := device.Mouse(func(m *mouse.Mouse) error {

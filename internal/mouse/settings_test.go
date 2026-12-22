@@ -38,6 +38,8 @@ func real(t *testing.T) (*mem, *Mouse) {
 	}
 	d := &mem{}
 	copy(d.b[:], b)
+	copy(d.b[0x60:], []byte{1, 1, 0, 0x53, 1, 2, 0, 0x52, 1, 4, 0, 0x50, 1, 8, 0, 0x4c, 1, 16, 0, 0x44, 2, 1, 0, 0x52})
+	copy(d.b[0xa9:], []byte{1, 0x54, 0, 0x55, 0x1e, 0x37, 0, 0x55, 0, 0x55})
 	return d, &Mouse{d}
 }
 
@@ -101,5 +103,37 @@ func TestStageAndRateChanges(t *testing.T) {
 	}
 	if _, err = s.WithLiftOff(2.5); err == nil {
 		t.Fatal("2,5 mm angenommen")
+	}
+}
+
+func TestExtrasRoundTrip(t *testing.T) {
+	d, m := real(t)
+	s, _ := m.Settings()
+	if s.Debounce() != 1 || s.Sleep() != 300 || s.MotionSync() || s.Button(3) != "Zurück" || s.Button(5) != "DPI durchschalten" {
+		t.Fatal(s.Debounce(), s.Sleep(), s.Button(3), s.Button(5))
+	}
+	before := d.b
+	n, _ := s.WithDebounce(4)
+	n, _ = n.WithSleep(1800)
+	n = n.WithMotionSync(true).WithRipple(true).WithLineFix(true)
+	n, err := n.WithButton(4, "rad hoch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.SetSettings(n); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := m.Settings(); got.Button(4) != "Rad hoch" || got.Sleep() != 1800 || !got.Ripple() {
+		t.Fatal(got)
+	}
+	if err := m.SetSettings(s); err != nil || d.b != before {
+		t.Fatal("nicht zurückgestellt", err)
+	}
+	if _, err := s.WithButton(0, "Aus"); err == nil {
+		t.Fatal("linke Taste abschaltbar")
+	}
+	copy(s.Keys[:], []byte{0, 0, 0, 0x55})
+	if m.SetSettings(s) == nil {
+		t.Fatal("linke Taste über ein Profil abschaltbar")
 	}
 }

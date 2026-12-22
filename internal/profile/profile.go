@@ -21,12 +21,15 @@ type Keyboard struct {
 	Travel keyboard.Travel `json:"ausloesepunkte_um"`
 	Rapid  keyboard.Rapids `json:"rapid_trigger"`
 	Keymap keyboard.Keymap `json:"belegung"`
+	Extra  *keyboard.Extra `json:"extras,omitempty"` // seit v2
 }
 
 type Mouse struct {
 	System string `json:"system"`
 	LOD    string `json:"liftoff"`
 	DPI    string `json:"dpi"`
+	Keys   string `json:"tasten,omitempty"`    // seit v2
+	Adv    string `json:"erweitert,omitempty"` // seit v2
 }
 
 // Profile: ein fehlender Teil bleibt beim Laden unveraendert.
@@ -36,45 +39,42 @@ type Profile struct {
 	Mouse    *Mouse    `json:"maus,omitempty"`
 }
 
-func FromKeyboard(k *keyboard.Keyboard) (*Keyboard, error) {
-	l, e1 := k.Light()
-	c, e2 := k.Colors()
-	t, e3 := k.Travel()
-	r, e4 := k.Rapid()
-	m, e5 := k.Keymap()
-	if err := errors.Join(e1, e2, e3, e4, e5); err != nil {
-		return nil, err
-	}
-	return &Keyboard{hex.EncodeToString(l.Bytes()), c, t, r, m}, nil
+func FromKeyboard(s keyboard.State) *Keyboard {
+	return &Keyboard{hex.EncodeToString(s.Light.Bytes()), s.Colors, s.Travel, s.Rapid, s.Keymap, &s.Extra}
 }
 
-func (p *Keyboard) Apply(k *keyboard.Keyboard) error {
+// Over legt das Profil ueber den Stand base.
+func (p *Keyboard) Over(base keyboard.State) (keyboard.State, error) {
 	b, err := hex.DecodeString(p.Light)
 	if err != nil {
-		return err
+		return base, err
 	}
 	l, err := keyboard.LightFromBytes(b)
 	if err != nil {
-		return err
+		return base, err
 	}
-	return errors.Join(k.SetColors(p.Colors), k.SetLight(l), k.SetTravel(p.Travel), k.SetRapid(p.Rapid), k.SetKeymap(p.Keymap))
+	s := keyboard.State{Light: l, Colors: p.Colors, Travel: p.Travel, Rapid: p.Rapid, Keymap: p.Keymap, Extra: base.Extra}
+	if p.Extra != nil {
+		s.Extra = *p.Extra
+	}
+	return s.KeepLocked(base), nil
 }
 
-func FromMouse(m *mouse.Mouse) (*Mouse, error) {
-	s, err := m.Settings()
-	if err != nil {
-		return nil, err
-	}
+func FromMouse(s mouse.Settings) *Mouse {
 	h := hex.EncodeToString
-	return &Mouse{h(s.System[:]), h(s.LOD[:]), h(s.DPI[:])}, nil
+	return &Mouse{h(s.System[:]), h(s.LOD[:]), h(s.DPI[:]), h(s.Keys[:]), h(s.Adv[:])}
 }
 
-func (p *Mouse) Settings() (mouse.Settings, error) {
-	var s mouse.Settings
+// Over legt das Profil ueber den Stand s.
+func (p *Mouse) Over(s mouse.Settings) (mouse.Settings, error) {
 	for _, f := range []struct {
-		dst []byte
-		src string
-	}{{s.System[:], p.System}, {s.LOD[:], p.LOD}, {s.DPI[:], p.DPI}} {
+		dst      []byte
+		src      string
+		optional bool
+	}{{s.System[:], p.System, false}, {s.LOD[:], p.LOD, false}, {s.DPI[:], p.DPI, false}, {s.Keys[:], p.Keys, true}, {s.Adv[:], p.Adv, true}} {
+		if f.optional && f.src == "" {
+			continue
+		}
 		b, err := hex.DecodeString(f.src)
 		if err != nil || len(b) != len(f.dst) {
 			return s, errors.New("Mausteil des Profils ist beschädigt")
@@ -99,6 +99,30 @@ func Path(name string) (string, error) {
 		return "", fmt.Errorf("Profilname %q: nur Buchstaben, Ziffern, - und _", name)
 	}
 	return filepath.Join(Dir(), name+".json"), nil
+}
+
+// Rename benennt um, ohne ein vorhandenes Profil zu ersetzen.
+func Rename(from, to string) error {
+	a, err := Path(from)
+	if err != nil {
+		return err
+	}
+	b, err := Path(to)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Lstat(b); err == nil {
+		return fmt.Errorf("Profil %q gibt es schon", to)
+	}
+	return os.Rename(a, b)
+}
+
+func Delete(name string) error {
+	p, err := Path(name)
+	if err != nil {
+		return err
+	}
+	return os.Remove(p)
 }
 
 func List() []string {

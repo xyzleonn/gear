@@ -14,6 +14,8 @@ const (
 	addrSystem = 0x0000 // Abtastrate, Stufenzahl, aktive Stufe
 	addrLOD    = 0x000a
 	addrDPI    = 0x000c
+	addrKeys   = 0x0060
+	addrAdv    = 0x00a9
 
 	MaxStages = 8
 	MinDPI    = 10
@@ -28,6 +30,8 @@ type Settings struct {
 	System [10]byte
 	LOD    [2]byte
 	DPI    [MaxStages * 4]byte
+	Keys   [Buttons * 4]byte
+	Adv    [10]byte // Entprellen, Motion Sync, Schlaf, Linie, Ripple als Paare
 }
 
 func (s Settings) Rate() int {
@@ -164,7 +168,7 @@ func (m *Mouse) memory(cmd byte, addr int, data []byte) ([]byte, error) {
 func (m *Mouse) region(cmd byte, addr int, b []byte) error {
 	for at := 0; at < len(b); at += 8 {
 		part := b[at:min(at+8, len(b))]
-		if addr == addrSystem { // Systemzeile immer am Stueck
+		if len(b) == 10 { // 10-Byte-Zeilen immer am Stueck
 			part = b
 		}
 		r, err := m.memory(cmd, addr+at, part)
@@ -174,7 +178,7 @@ func (m *Mouse) region(cmd byte, addr int, b []byte) error {
 		if cmd == cmdRead {
 			copy(part, r)
 		}
-		if addr == addrSystem {
+		if len(b) == 10 {
 			break
 		}
 	}
@@ -193,7 +197,7 @@ func (m *Mouse) Settings() (Settings, error) {
 	for _, r := range []struct {
 		a int
 		b []byte
-	}{{addrSystem, s.System[:]}, {addrLOD, s.LOD[:]}, {addrDPI, s.DPI[:]}} {
+	}{{addrSystem, s.System[:]}, {addrLOD, s.LOD[:]}, {addrDPI, s.DPI[:]}, {addrKeys, s.Keys[:]}, {addrAdv, s.Adv[:]}} {
 		if err := m.region(cmdRead, r.a, r.b); err != nil {
 			return s, err
 		}
@@ -205,6 +209,14 @@ func (s Settings) validate() error {
 	for i := 0; i < len(s.System); i += 2 {
 		if checksum(s.System[i:i+2]) != 0 {
 			return fmt.Errorf("Mausdaten beschädigt (Systemzeile)")
+		}
+		if checksum(s.Adv[i:i+2]) != 0 {
+			return fmt.Errorf("Mausdaten beschädigt (Erweitert)")
+		}
+	}
+	for i := range Buttons {
+		if checksum(s.Keys[4*i:4*i+4]) != 0 {
+			return fmt.Errorf("Mausdaten beschädigt (Taste %d)", i+1)
 		}
 	}
 	if checksum(s.LOD[:]) != 0 || s.Rate() == 0 || s.Stages() < 1 || s.Stages() > MaxStages || s.Active() >= s.Stages() {
@@ -234,6 +246,19 @@ func (m *Mouse) SetSettings(s Settings) error {
 	}
 	if old.LOD != s.LOD {
 		if err := m.region(cmdWrite, addrLOD, s.LOD[:]); err != nil {
+			return err
+		}
+	}
+	if old.Keys != s.Keys {
+		if s.Button(0) != "Linksklick" {
+			return fmt.Errorf("die linke Maustaste bleibt Linksklick")
+		}
+		if err := m.region(cmdWrite, addrKeys, s.Keys[:]); err != nil {
+			return err
+		}
+	}
+	if old.Adv != s.Adv {
+		if err := m.region(cmdWrite, addrAdv, s.Adv[:]); err != nil {
 			return err
 		}
 	}

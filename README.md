@@ -6,9 +6,19 @@ Terminal-Tool für die ATK RS6 Plus (`373b:120f`) und die ATK Fierce X am 8K-Don
     sudo install -m 644 udev/70-atk.rules /etc/udev/rules.d/   # einmalig
 
 `atk` öffnet die Oberfläche, `atk help` zeigt die Kurzbefehle.
+
+Bereiche: Licht, Tasten (auch Fn-Ebene), Maus, Extras (Win-Sperre, Totzonen, Abtastrate), Presets, Profile.
+`u` nimmt Änderungen zurück, `?` zeigt alle Tasten, Mausklicks gehen auch.
+
+    atk preset fps +dpi       # auch: shooter moba mmo rts rhythm racing typing coding design eco night
+    atk theme Vaporwave
+
+Presets lassen DPI und Win-Sperre in Ruhe, außer mit `+dpi` und `+win`.
+Tasten in einem SOCD-Paar (in ATK HUB angelegt) sperrt die Tastatur; das Tool zeigt sie an und lässt sie aus.
+
 Profile und Sicherungen liegen in `~/.config/atk`.
 
 Tests ohne Geräte: `go test ./...`
-Tests am Gerät, stellen danach alles zurück: `go test -tags hardware -v .`
+Tests am Gerät, stellen danach alles zurück: `go test -tags hardware -v .` (die Tastatur startet dabei zweimal neu)
 
 Firmware-Update, Bootloader und Werksreset sind absichtlich nicht enthalten.
