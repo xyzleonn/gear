@@ -70,9 +70,22 @@ func TestPresetLeavesPairedKeysAlone(t *testing.T) {
 	var base keyboard.State
 	base.Pairs[0] = keyboard.NewPair(keyboard.SOCDLast, 31, 33, 1510, true)
 	base.Travel[31], base.Rapid[31].On = 1510, true
-	got := All[0].Keyboard(base, lim, Default)
+	got := All[0].Keyboard(base, lim, Default&^SOCDOff)
 	if got.Travel[31] != 1510 || !got.Rapid[31].On || got.Travel[17] != 600 || got.Colors[31] == (keyboard.RGB{}) {
 		t.Fatal(got.Travel[31], got.Travel[17])
+	}
+}
+
+func TestFPSPresetTurnsSOCDOff(t *testing.T) {
+	var base keyboard.State
+	base.Pairs[0] = keyboard.NewPair(keyboard.SOCDLast, 31, 33, 1510, true)
+	got := All[0].Keyboard(base, lim, Default)
+	if got.SOCD(31, 33) != keyboard.SOCDOff || got.Travel[31] != 600 {
+		t.Fatal(got.SOCD(31, 33), got.Travel[31])
+	}
+	moba, _ := ByID("moba")
+	if moba.Keyboard(base, lim, Default).SOCD(31, 33) != keyboard.SOCDLast {
+		t.Fatal("anderes Preset schaltet SOCD um")
 	}
 }
 

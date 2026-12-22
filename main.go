@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -33,10 +35,11 @@ atk mouse motionsync|ripple|linefix on|off
 atk mouse button 2-6 NAME    ohne Name: Liste
 atk keyboard winlock on|off
 atk keyboard deadzone OBEN UNTEN   in mm, 0 bis 0.5
-atk socd [off|last|a|d|neutral]    A und D zugleich, ohne Angabe: Stand
+atk socd toggle [--notify]   A + D schnell an/aus, z. B. als Hotkey
+atk socd [off|last|a|d|neutral]    ohne Angabe: Stand
 atk keyboard rate HZ         1000 bis 8000, Tastatur startet kurz neu
 atk theme [NAME]             Farbthema (ohne Name: Liste)
-atk preset [ID] [+dpi] [+win]      Preset (ohne ID: Liste)
+atk preset [ID] [+dpi] [+win] [+socd]   ohne ID: Liste, +socd lässt SOCD an
 atk profile [NAME]           Profil laden (ohne Name: Liste)
 atk profile save NAME        aktuellen Stand speichern
 atk backup [DATEI]           alles sichern
@@ -70,8 +73,8 @@ func run(a []string) error {
 		return nil
 	case a[0] == "light" && len(a) >= 3:
 		return light(a[1], strings.Join(a[2:], " "))
-	case a[0] == "socd" && len(a) <= 2:
-		return socd(arg(1))
+	case a[0] == "socd":
+		return socd(a[1:])
 	case a[0] == "keyboard" && len(a) >= 2:
 		return keyboardSet(a[1:])
 	case a[0] == "theme" && len(a) == 1:
@@ -194,32 +197,77 @@ func keyboardSet(a []string) error {
 	})
 }
 
-func socd(v string) error {
-	const keyA, keyD = 2*keyboard.Cols + 1, 2*keyboard.Cols + 3
-	modes := map[string]keyboard.SOCD{"off": keyboard.SOCDOff, "last": keyboard.SOCDLast,
-		"a": keyboard.SOCDFirst, "d": keyboard.SOCDSecond, "neutral": keyboard.SOCDNeutral}
-	want, ok := modes[strings.ToLower(v)]
-	if v != "" && !ok {
-		return fmt.Errorf("%q: off, last, a, d oder neutral erwartet", v)
+var socdModes = []struct {
+	arg, name string
+	mode      keyboard.SOCD
+}{
+	{"off", "aus", keyboard.SOCDOff}, {"last", "letzte Taste gewinnt", keyboard.SOCDLast},
+	{"a", "A hat Vorrang", keyboard.SOCDFirst}, {"d", "D hat Vorrang", keyboard.SOCDSecond},
+	{"neutral", "beide heben sich auf", keyboard.SOCDNeutral},
+}
+
+// socd liest und schreibt nur das Noetigste, damit ein Hotkey sofort wirkt.
+func socd(a []string) error {
+	notify := len(a) > 0 && a[len(a)-1] == "--notify"
+	if notify {
+		a = a[:len(a)-1]
 	}
-	if v != "" {
-		if err := changeKeyboard(func(s *keyboard.State) (err error) {
-			*s, err = s.WithSOCD(keyA, keyD, want)
-			return err
-		}); err != nil {
-			return err
+	err := setSOCD(a, notify)
+	if err != nil && notify {
+		_ = exec.Command("notify-send", "-u", "critical", "-a", "atk", "SOCD nicht umgeschaltet", err.Error()).Run()
+	}
+	return err
+}
+
+func setSOCD(a []string, notify bool) error {
+	change := func(s keyboard.State) (keyboard.State, error) { return s, nil }
+	switch {
+	case len(a) > 1:
+		return errors.New("erwartet: atk socd [toggle|off|last|a|d|neutral] [--notify]")
+	case len(a) == 1 && (a[0] == "toggle" || a[0] == "on"):
+		change = func(s keyboard.State) (keyboard.State, error) {
+			if a[0] == "on" && s.SOCD(keyboard.KeyA, keyboard.KeyD) != keyboard.SOCDOff {
+				return s, nil
+			}
+			return profile.ToggleSOCD(s)
+		}
+	case len(a) == 1:
+		i := slices.IndexFunc(socdModes, func(m struct {
+			arg, name string
+			mode      keyboard.SOCD
+		}) bool {
+			return m.arg == strings.ToLower(a[0])
+		})
+		if i < 0 {
+			return fmt.Errorf("%q: toggle, on, off, last, a, d oder neutral erwartet", a[0])
+		}
+		change = func(s keyboard.State) (keyboard.State, error) {
+			_ = profile.RememberSOCD(s.SOCD(keyboard.KeyA, keyboard.KeyD))
+			return s.WithSOCD(keyboard.KeyA, keyboard.KeyD, socdModes[i].mode)
 		}
 	}
-	s, err := device.ReadKeyboard()
-	if err != nil {
-		return err
-	}
-	for n, m := range modes {
-		if m == s.SOCD(keyA, keyD) {
-			fmt.Println("SOCD A + D:", n)
+	return device.Keyboard(func(k *keyboard.Keyboard) error {
+		base, err := k.PairState()
+		if err != nil {
+			return err
 		}
-	}
-	return nil
+		s, err := change(base)
+		if err != nil {
+			return err
+		}
+		if s, _, err = k.Apply(s, base); err != nil {
+			return err
+		}
+		for _, m := range socdModes {
+			if m.mode == s.SOCD(keyboard.KeyA, keyboard.KeyD) {
+				fmt.Println("SOCD A + D:", m.name)
+				if notify {
+					_ = exec.Command("notify-send", "-a", "atk", "-t", "1500", "SOCD A + D", m.name).Run()
+				}
+			}
+		}
+		return nil
+	})
 }
 
 func applyPreset(a []string) error {
@@ -234,8 +282,10 @@ func applyPreset(a []string) error {
 			parts |= preset.DPI
 		case "+win":
 			parts |= preset.WinLock
+		case "+socd":
+			parts &^= preset.SOCDOff
 		default:
-			return fmt.Errorf("%q unbekannt, möglich sind +dpi und +win", x)
+			return fmt.Errorf("%q unbekannt, möglich sind +dpi, +win und +socd", x)
 		}
 	}
 	e1 := device.Keyboard(func(k *keyboard.Keyboard) error {

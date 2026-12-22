@@ -31,8 +31,15 @@ type picker struct {
 type list struct {
 	title, filter string
 	items         []string
+	cats          []category // leer: keine Gruppen
+	cat           int
 	at            int
 	accept        func(*Model, string) error
+}
+
+type category struct {
+	name  string
+	items []string
 }
 
 // confirm ist eine Ja/Nein-Frage.
@@ -75,6 +82,9 @@ func (p *picker) slide(row int, d float64) {
 
 func (l *list) shown() []string {
 	if l.filter == "" {
+		if len(l.cats) > 0 {
+			return l.cats[l.cat].items
+		}
 		return l.items
 	}
 	var out []string
@@ -132,6 +142,10 @@ func (m *Model) modalKey(msg tea.KeyPressMsg) {
 			l.at = max(l.at-1, 0)
 		case "down":
 			l.at = max(min(l.at+1, len(items)-1), 0)
+		case "left", "right":
+			if n := len(l.cats); n > 0 {
+				l.cat, l.at, l.filter = (l.cat+dir(s)+n)%n, 0, ""
+			}
 		case "pgup":
 			l.at = max(l.at-8, 0)
 		case "pgdown":

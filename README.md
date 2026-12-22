@@ -7,16 +7,21 @@ Terminal-Tool für die ATK RS6 Plus (`373b:120f`) und die ATK Fierce X am 8K-Don
 
 `atk` öffnet die Oberfläche, `atk help` zeigt die Kurzbefehle.
 
-Bereiche: Licht, Tasten (auch Fn-Ebene), Maus, Extras (Win-Sperre, Totzonen, Abtastrate), Presets, Profile.
-`u` nimmt Änderungen zurück, `?` zeigt alle Tasten, Mausklicks gehen auch.
+Bereiche: Licht, Auslösung (Auslösepunkt, Rapid Trigger), Belegung (auch Fn-Ebene), Maus, Extras, Presets, Profile.
+`s` schaltet SOCD in jedem Bereich um, `u` nimmt Änderungen zurück, `?` zeigt alle Tasten. Mausklicks und Ziehen gehen auch.
 
     atk preset fps +dpi       # auch: shooter moba mmo rts rhythm racing typing coding design eco night
     atk theme Vaporwave
 
 Presets lassen DPI und Win-Sperre in Ruhe, außer mit `+dpi` und `+win`.
-SOCD für A und D: Bereich Extras oder `atk socd off|last|a|d|neutral`. Solange es an ist, sperrt die Tastatur
-Auslösepunkt und Rapid Trigger beider Tasten; Presets lassen sie dann aus.
-Vor CS2: `atk socd off && atk preset fps`, danach `atk socd last`.
+
+## SOCD für A und D
+
+    atk socd toggle --notify     # aus oder mit dem letzten Modus wieder an, gut als Hotkey
+    atk socd off|on|last|a|d|neutral
+
+In CS2 auf offiziellen Servern verboten. Das Preset `fps` schaltet es deshalb aus (`+socd` lässt es an).
+Solange es an ist, sperrt die Tastatur Auslösepunkt und Rapid Trigger beider Tasten.
 
 Profile und Sicherungen liegen in `~/.config/atk`.
 

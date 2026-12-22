@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 
@@ -29,6 +30,7 @@ var (
 	strong = fg("#ffffff").Bold(true)
 	good   = fg("#7ee2a0")
 	alarm  = fg("#ff6b6b")
+	amber  = fg("#ffc35a")
 )
 
 // screen buendelt, was beim Zeichnen gebraucht wird.
@@ -95,7 +97,7 @@ func (s screen) render() string {
 	edge := faint.Render
 	var b strings.Builder
 	// Kopf: Name links, Geraete rechts
-	name := s.acc.Bold(true).Render("ATK")
+	name := s.acc.Bold(true).Render("ATK") + s.socdChip()
 	dev := s.devices()
 	fill := s.W - ansi.StringWidth(name) - ansi.StringWidth(dev) - 3
 	b.WriteString(edge("╭─ ") + name + " " + edge(strings.Repeat("─", max(fill, 0))) + " " + dev + edge(" ╮") + "\n")
@@ -132,6 +134,18 @@ func (s screen) render() string {
 	fill = s.W - ansi.StringWidth(mark+status) - 10
 	b.WriteString(edge("╰─ ") + st.Render(mark+status) + " " + edge(strings.Repeat("─", max(fill, 0))) + " " + hint + edge(" ╯"))
 	return b.String()
+}
+
+// socdChip ist der Schnellschalter, in jedem Bereich sichtbar.
+func (s screen) socdChip() string {
+	if s.kb == nil {
+		return ""
+	}
+	st, text := lipgloss.NewStyle().Foreground(lipgloss.Color("#b9bdc7")).Background(lipgloss.Color("#2b2e36")), " s SOCD aus "
+	if s.kb.SOCD(keyA, keyD) != keyboard.SOCDOff {
+		st, text = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#101014")).Background(lipgloss.Color("#ffc35a")), " s SOCD AN "
+	}
+	return "  " + s.zones.mark("socd", st.Render(text))
 }
 
 func (s screen) devices() string {
@@ -190,8 +204,10 @@ func (s screen) body() (string, string) {
 	switch s.tab {
 	case tabLight:
 		return s.viewLight()
-	case tabKeys:
-		return s.viewKeys()
+	case tabTrigger:
+		return s.viewTrigger()
+	case tabMap:
+		return s.viewMap()
 	case tabMouse:
 		return s.viewMouse()
 	case tabExtras:
@@ -204,15 +220,31 @@ func (s screen) body() (string, string) {
 
 // ---- Bausteine
 
-func (s screen) row(i int, name, value string) string {
-	mark, st := "  ", dim
-	if i == s.Model.row && !s.modal() {
-		mark, st = s.acc.Render("▌ "), strong
+// widths: Breite von Name und Wert. Die Maus hat zwei Spalten nebeneinander.
+func (s screen) widths() (name, value int) {
+	if s.tab == tabMouse {
+		return 15, 11
 	}
-	return s.zones.mark(fmt.Sprint("row:", i), mark+st.Render(pad(name, 14))) + value
+	return 24, 22
 }
 
+// row zieht eine Punktlinie vom Namen zum Wert.
+func (s screen) row(i int, name, value string) string {
+	mark, st, dots := "  ", plain, faint
+	if i == s.Model.row && s.onRows && !s.modal() {
+		mark, st, dots = s.acc.Render("▌ "), strong, s.acc
+	}
+	w, _ := s.widths()
+	n := max(w-ansi.StringWidth(name)-2, 0)
+	return s.zones.mark(fmt.Sprint("row:", i), mark+st.Render(name)+" "+dots.Render(strings.Repeat("·", n))+" ") + value
+}
+
+// arrows stellt alle Regler in dieselbe Spalte.
 func (s screen) arrows(i int, value string) string {
+	_, w := s.widths()
+	if n := ansi.StringWidth(value); n < w {
+		value = strings.Repeat(" ", (w-n)/2) + value + strings.Repeat(" ", w-n-(w-n)/2)
+	}
 	return s.zones.mark(fmt.Sprint("less:", i), s.acc.Render("‹ ")) + plain.Render(value) + s.zones.mark(fmt.Sprint("more:", i), s.acc.Render(" ›"))
 }
 
@@ -227,7 +259,7 @@ func (s screen) bar(i, v, hi, w int, off bool) string {
 
 func (s screen) toggle(on bool) string {
 	if on {
-		return s.acc.Render("━━●") + plain.Render(" an")
+		return good.Render("━━●") + plain.Render(" an")
 	}
 	return faint.Render("●━━") + dim.Render(" aus")
 }
@@ -309,8 +341,23 @@ func ink(c keyboard.RGB) string {
 	return "#f4f5f8"
 }
 
+// marked: Tasten, auf die sich eine Aenderung gerade auswirkt.
+func (s screen) marked(k keyboard.Key) bool {
+	here := k == s.cursor()
+	switch s.tab {
+	case tabMap:
+		return here
+	case tabPresets:
+		return false
+	case tabLight:
+		here = here && s.Model.row == 5
+	}
+	return s.picked[k.Slot()] || here && s.onRows && len(s.picked) == 0
+}
+
 // drawKeyboard zeichnet Tasten mit dunkler Unterkante. value fuellt die
-// zweite Zeile, nil laesst sie leer.
+// zweite Zeile, nil laesst sie leer. Markierte Tasten haben eine helle Kappe,
+// die Taste unter dem Cursor ist ganz weiss.
 func (s screen) drawKeyboard(color func(keyboard.Key) keyboard.RGB, value func(keyboard.Key) (string, bool), tall bool) string {
 	var rows []string
 	for r, row := range keyboard.Layout {
@@ -323,10 +370,16 @@ func (s screen) drawKeyboard(color func(keyboard.Key) keyboard.RGB, value func(k
 			text, under := "", false
 			if value != nil {
 				text, under = value(k)
-				if r == s.kr && i == s.kc {
-					face = lipgloss.NewStyle().Background(lipgloss.Color("#ffffff")).Foreground(lipgloss.Color("#101014")).Bold(true)
-					foot = face
+			}
+			white := lipgloss.NewStyle().Background(lipgloss.Color("#ffffff")).Foreground(lipgloss.Color("#101014")).Bold(true)
+			if s.marked(k) {
+				face = white
+				if text == "" && s.tab == tabLight {
+					text = "●"
 				}
+			}
+			if k == s.cursor() && !s.onRows && s.tab != tabPresets {
+				face, foot = white, white
 			}
 			w := k.Width - 1
 			id := fmt.Sprint("key:", r*100+i)
@@ -383,7 +436,7 @@ func (s screen) viewLight() (string, string) {
 		if used {
 			return ""
 		}
-		return dim.Render("  wirkt hier nicht")
+		return dim.Render("  ohne Wirkung")
 	}
 	c := keyboard.RGB(l.Color())
 	theme := "eigene Farben"
@@ -393,11 +446,15 @@ func (s screen) viewLight() (string, string) {
 	controls := strings.Join([]string{
 		s.row(0, "Effekt", s.arrows(0, e.Name)),
 		s.row(1, "Farbe", swatch(c, 6)+plain.Render(" "+c.String())+note(e.Color)),
-		s.row(2, "Helligkeit", s.bar(2, int(l.Brightness()), 100, 30, false)),
-		s.row(3, "Tempo", s.bar(3, int(l.Speed()), 255, 30, !e.Speed)+note(e.Speed)),
+		s.row(2, "Helligkeit", s.bar(2, int(l.Brightness()), 100, 20, false)),
+		s.row(3, "Tempo", s.bar(3, int(l.Speed()), 255, 20, !e.Speed)+note(e.Speed)),
 		s.row(4, "Farbthema", s.arrows(4, theme)),
+		s.row(5, "Einzeln färben", swatch(s.kb.Colors[s.targets()[0].Slot()], 6)+plain.Render(" "+s.selection())),
 	}, "\n")
-	help := "↑↓ wählen · ←→ ändern · Enter Auswahl öffnen · u zurücknehmen · Tab weiter"
+	help := "↑↓ wählen · ←→ ändern · Enter öffnen · u zurück · Tab Bereich"
+	if !s.onRows {
+		help = "Pfeile bewegen · Leer markieren · f färben · Esc leeren · ↓ Regler"
+	}
 	body, help := s.under(s.drawKeyboard(s.keyColor, nil, s.tall()), controls, help)
 	if s.W < keysW+36 {
 		return body, help
@@ -412,7 +469,7 @@ func (s screen) viewLight() (string, string) {
 		}
 		items = append(items, s.zones.mark(fmt.Sprint("effect:", i), pad(n, 28)))
 	}
-	return beside(body, keysW+4, s.box("Effekte", items, 32)), help
+	return beside(body, keysW+4, s.box("EFFEKTE", items, 32)), help
 }
 
 // short kuerzt eine Belegung fuer die Tastenkappe.
@@ -430,70 +487,160 @@ func short(a keyboard.Action) string {
 	return n
 }
 
-func (s screen) viewKeys() (string, string) {
+// depthColor: rot loest frueh aus, blau tief.
+func depthColor(v uint16) keyboard.RGB {
+	f := math.Sqrt(min(max((mm(v)-0.1)/3.2, 0), 1))
+	return hsv(f*0.7, 0.55, 0.62)
+}
+
+func (s screen) viewTrigger() (string, string) {
+	if s.kb == nil {
+		return s.missing(s.kerr)
+	}
+	color := func(k keyboard.Key) keyboard.RGB {
+		if _, locked := s.kb.Pairs.Find(k.Slot()); locked {
+			return keyboard.RGB{74, 78, 89}
+		}
+		return depthColor(s.kb.Travel[k.Slot()])
+	}
+	value := func(k keyboard.Key) (string, bool) {
+		return fmt.Sprintf("%.1f", mm(s.kb.Travel[k.Slot()])), s.kb.Rapid[k.Slot()].On
+	}
+	keys := s.targets()
+	i := keys[0].Slot()
+	rt := s.kb.Rapid[i]
+	// "gemischt" zeigt an, dass die Auswahl verschiedene Werte hat.
+	mixed := func(v func(int) any, text string) string {
+		for _, k := range keys {
+			if v(k.Slot()) != v(i) {
+				return text + " gemischt"
+			}
+		}
+		return text
+	}
+	path := func(row int, get func(int) uint16) string {
+		if !rt.On {
+			return s.arrows(row, "–")
+		}
+		return s.arrows(row, mixed(func(j int) any { return get(j) }, fmt.Sprintf("%.2f mm", mm(get(i)))))
+	}
+	rapid := s.toggle(rt.On)
+	if mixed(func(j int) any { return s.kb.Rapid[j].On }, "") != "" {
+		rapid = amber.Render("gemischt")
+	}
+	controls := strings.Join([]string{
+		s.row(0, "Gilt für", s.arrows(0, s.selection())),
+		s.row(1, "Auslösepunkt", s.arrows(1, mixed(func(j int) any { return s.kb.Travel[j] }, fmt.Sprintf("%.2f mm", mm(s.kb.Travel[i]))))),
+		s.row(2, "Rapid Trigger", rapid),
+		s.row(3, "  beim Drücken", path(3, func(j int) uint16 { return s.kb.Rapid[j].Press })),
+		s.row(4, "  beim Loslassen", path(4, func(j int) uint16 { return s.kb.Rapid[j].Release })),
+		"", s.triggerNote(keys),
+	}, "\n")
+	help := "↑↓ wählen · ←→ ändern · Enter eingeben · a alle · w WASD · u zurück"
+	if !s.onRows {
+		help = "Leer markieren · + tiefer · - höher · r RT · a alle · w WASD · Enter Regler"
+	}
+	board := s.drawKeyboard(color, value, s.tall())
+	wide := s.W >= keysW+36
+	groups := s.groupLines(28)
+	if room := s.H - strings.Count(board+controls, "\n") - 5; !wide && !s.modal() && room > 0 {
+		lines := s.groupLines(s.W)
+		controls += "\n\n" + strings.Join(lines[:min(len(lines), room)], "\n")
+	}
+	body, help := s.under(board, controls, help)
+	if !wide {
+		return body, help
+	}
+	if n := s.H - 2; len(groups) > n {
+		groups = append(groups[:n-1], dim.Render("…"))
+	}
+	return beside(body, keysW+4, s.box("GLEICHE WERTE", groups, 32)), help
+}
+
+// triggerNote erklaert die Farben oder die Sperre durch ein Tastenpaar.
+func (s screen) triggerNote(keys []keyboard.Key) string {
+	for _, k := range keys {
+		p, ok := s.kb.Pairs.Find(k.Slot())
+		if !ok {
+			continue
+		}
+		other := p.A()
+		if other == k.Slot() {
+			other = p.B()
+		}
+		name := "?"
+		for _, x := range keyboard.Layout[other/keyboard.Cols] {
+			if x.Slot() == other {
+				name = x.Label
+			}
+		}
+		return amber.Render(fmt.Sprintf("  %s: %s mit %s, Wege gesperrt.", k.Label, p.Name(), name)) + dim.Render(" s schaltet SOCD um")
+	}
+	leg := "  "
+	for _, v := range []uint16{200, 1000, 2000, 3300} {
+		leg += swatch(depthColor(v), 2) + dim.Render(fmt.Sprintf(" %.1f  ", mm(v)))
+	}
+	return leg + dim.Underline(true).Render("0.0") + dim.Render(" Rapid Trigger  ") + swatch(keyboard.RGB{74, 78, 89}, 2) + dim.Render(" gesperrt")
+}
+
+// groupLines listet Tasten mit gleichen Werten. Ein Klick waehlt sie aus.
+func (s screen) groupLines(w int) []string {
+	var out []string
+	for n, g := range s.alikes() {
+		var names []string
+		for _, k := range g.keys {
+			names = append(names, k.Label)
+		}
+		head := fmt.Sprintf(" %.2f mm", mm(g.travel))
+		if g.rapid.On {
+			head += fmt.Sprintf("  RT %.2f/%.2f", mm(g.rapid.Press), mm(g.rapid.Release))
+		}
+		text := strings.Join(names, " ")
+		if len(names) > 12 {
+			text = fmt.Sprintf("%d Tasten", len(names))
+		}
+		id := fmt.Sprint("group:", n)
+		first := swatch(depthColor(g.travel), 2) + plain.Render(head)
+		if w > 40 {
+			out = append(out, s.zones.mark(id, pad(first, 34)+dim.Render(ansi.Truncate(text, w-34, "…"))))
+			continue
+		}
+		out = append(out, s.zones.mark(id, pad(first, w)), s.zones.mark(id, pad("   "+dim.Render(text), w)))
+	}
+	return out
+}
+
+func (s screen) viewMap() (string, string) {
 	if s.kb == nil {
 		return s.missing(s.kerr)
 	}
 	k := s.cursor()
-	i := k.Slot()
-	n := 0
-	for _, v := range s.picked {
-		if v {
-			n++
+	color := func(k keyboard.Key) keyboard.RGB {
+		if s.remapped(k, s.layer) {
+			return s.accent
 		}
+		return keyboard.RGB{48, 51, 60}
 	}
 	value := func(k keyboard.Key) (string, bool) {
-		j := k.Slot()
-		if s.picked[j] {
-			return "●", false
+		if !s.remapped(k, s.layer) {
+			return "", false
 		}
-		if s.layer == 1 {
-			return short(s.kb.Keymap[1][j]), false
-		}
-		return fmt.Sprintf("%.1f", mm(s.kb.Travel[j])), s.kb.Rapid[j].On
+		return short(s.kb.Keymap[s.layer][k.Slot()]), false
 	}
-	rt := s.kb.Rapid[i]
-	rapid := dim.Render("aus")
-	if rt.On {
-		rapid = s.acc.Render("an") + plain.Render(fmt.Sprintf("  drücken %.2f / loslassen %.2f mm", mm(rt.Press), mm(rt.Release)))
-	}
-	chosen := dim.Render("  gilt für diese Taste")
-	if n > 0 {
-		chosen = s.acc.Render(fmt.Sprintf("  gilt für %d markierte", n))
-	}
-	layer := "Haupt"
+	layer, reset := "Hauptebene", "wieder "+factory(k).String()
 	if s.layer == 1 {
-		layer = "Fn"
+		layer, reset = "mit Fn gedrückt", "Fn-Funktion entfernen"
 	}
-	if p, ok := s.kb.Pairs.Find(i); ok {
-		other := p.A()
-		if other == i {
-			other = p.B()
-		}
-		name := "?"
-		for _, k := range keyboard.Layout[other/keyboard.Cols] {
-			if k.Slot() == other {
-				name = k.Label
-			}
-		}
-		rapid = s.acc.Render(p.Name()+" mit "+name) + dim.Render("  Wege gesperrt, siehe Extras")
-	}
-	label := func(t string) string { return dim.Render(pad(t, 15)) }
-	info := strings.Join([]string{
-		strong.Render(pad(k.Label, 7)) + dim.Render("Ebene ") + s.acc.Render(layer) + chosen,
-		label("Auslösepunkt") + plain.Render(fmt.Sprintf("%.2f mm", mm(s.kb.Travel[i]))),
-		label("Rapid Trigger") + rapid,
-		label("Belegung") + plain.Render(s.kb.Keymap[0][i].String()) + dim.Render("   mit Fn: ") + plain.Render(s.kb.Keymap[1][i].String()),
-		label("Farbe") + swatch(s.kb.Colors[i], 4) + plain.Render(" "+s.kb.Colors[i].String()) + dim.Render("   Zahl = mm, unterstrichen = Rapid Trigger"),
+	controls := strings.Join([]string{
+		s.row(0, "Ebene", s.arrows(0, layer)),
+		s.row(1, "Taste "+k.Label, s.arrows(1, s.kb.Keymap[s.layer][k.Slot()].String())),
+		s.row(2, "Zurücksetzen", dim.Render("  "+reset)),
+		"",
+		"  " + swatch(s.accent, 2) + dim.Render(" eigene Funktion    ") + dim.Render("Normal: ") + plain.Render(s.kb.Keymap[0][k.Slot()].String()) +
+			dim.Render("   mit Fn: ") + plain.Render(s.kb.Keymap[1][k.Slot()].String()),
 	}, "\n")
-	static := func(k keyboard.Key) keyboard.RGB {
-		if moving(s.kb.Light.Effect()) {
-			return lit(scale(s.accent, 0.3), 100)
-		}
-		return s.keyColor(k)
-	}
-	return s.under(s.drawKeyboard(static, value, s.tall()), info,
-		"Leer markieren · + tiefer · - höher · r RT · f Farbe · b Belegung · e Ebene")
+	return s.under(s.drawKeyboard(color, value, s.tall()), controls,
+		"Pfeile bewegen · Enter belegen · e Ebene · Entf zurücksetzen · u zurück")
 }
 
 // ---- Maus
@@ -511,7 +658,7 @@ func (s screen) viewMouse() (string, string) {
 		sleep = fmt.Sprintf("%d min", st.Sleep()/60)
 	}
 	left := []string{
-		s.acc.Bold(true).Render("Sensor und Funk"), "",
+		s.acc.Bold(true).Render("SENSOR UND FUNK"), "",
 		s.row(0, "Abtastrate", s.arrows(0, fmt.Sprintf("%d Hz", st.Rate()))),
 		s.row(1, "Lift-off", s.arrows(1, fmt.Sprintf("%.1f mm", st.LiftOff()))),
 		s.row(2, "Entprellzeit", s.arrows(2, fmt.Sprintf("%d ms", st.Debounce()))),
@@ -526,7 +673,7 @@ func (s screen) viewMouse() (string, string) {
 		left = append(left, dim.Render(l))
 	}
 	left = append(left, "", dim.Render("Firmware "+s.ms.info.Version))
-	right := []string{s.acc.Bold(true).Render("DPI")}
+	right := []string{s.acc.Bold(true).Render("DPI-STUFEN")}
 	for i := range st.Stages() {
 		x, y := st.StageDPI(i)
 		v := fmt.Sprintf("%5d", x)
@@ -538,7 +685,7 @@ func (s screen) viewMouse() (string, string) {
 		}
 		right = append(right, s.row(stageRow+i, fmt.Sprintf("Stufe %d", i+1), plain.Render(v)))
 	}
-	right = append(right, "", s.acc.Bold(true).Render("Tasten"))
+	right = append(right, "", s.acc.Bold(true).Render("TASTEN"))
 	for b := 1; b < mouse.Buttons; b++ {
 		r := stageRow + st.Stages() + b - 1
 		right = append(right, s.row(r, mouse.ButtonNames[b], s.arrows(r, st.Button(b))))
@@ -570,20 +717,20 @@ func (s screen) viewExtras() (string, string) {
 	}
 	e := s.kb.Extra
 	rows := []string{
-		s.acc.Bold(true).Render("Ganze Tastatur"), "",
-		s.row(0, "Win-Sperre", s.toggle(e.WinLock())),
-		s.row(1, "Totzone oben", s.arrows(1, fmt.Sprintf("%.2f mm", mm(e.DeadTop)))),
-		s.row(2, "Totzone unten", s.arrows(2, fmt.Sprintf("%.2f mm", mm(e.DeadBottom)))),
-		s.row(3, "Abtastrate", s.arrows(3, fmt.Sprintf("%d Hz", e.Rate))),
-		s.row(4, "SOCD A + D", s.arrows(4, socdModes[s.socdIndex()].name)),
+		s.acc.Bold(true).Render("GANZE TASTATUR"), "",
+		s.row(0, "SOCD A + D", s.arrows(0, socdModes[s.socdIndex()].name)),
+		s.row(1, "Win-Sperre", s.toggle(e.WinLock())),
+		s.row(2, "Totzone oben", s.arrows(2, fmt.Sprintf("%.2f mm", mm(e.DeadTop)))),
+		s.row(3, "Totzone unten", s.arrows(3, fmt.Sprintf("%.2f mm", mm(e.DeadBottom)))),
+		s.row(4, "Abtastrate", s.arrows(4, fmt.Sprintf("%d Hz", e.Rate))),
 		"",
 	}
 	hint := []string{
+		"Was gilt, wenn A und D zugleich gedrückt sind. In CS2 auf offiziellen Servern verboten: s schaltet es in jedem Bereich sofort aus und wieder ein. Solange es an ist, sperrt die Tastatur Auslösepunkt und Rapid Trigger von A und D.",
 		"Sperrt die Win-Taste. Achtung: Alle Hyprland-Kürzel mit Super gehen dann nicht.",
 		"Weg ganz oben, der ignoriert wird. Mehr schützt vor versehentlichem Auslösen.",
 		"Weg ganz unten, der ignoriert wird. Mehr verhindert Aussetzer bei festem Druck.",
 		"Beim Ändern startet die Tastatur neu und ist kurz weg.",
-		"Was gilt, wenn A und D zugleich gedrückt sind. In CS2 auf offiziellen Servern verboten, dort ausschalten! Solange es an ist, sperrt die Tastatur Auslösepunkt und Rapid Trigger von A und D.",
 	}[min(s.Model.row, 4)]
 	for l := range strings.SplitSeq(ansi.Wordwrap(hint, s.W-4, " "), "\n") {
 		rows = append(rows, "  "+dim.Render(l))
@@ -625,14 +772,14 @@ func (s screen) viewPresets() (string, string) {
 	}
 	add(plain, p.Desc, "")
 	right = append(right, "")
-	names := [5]string{"Licht", "Tasten", "Maus", "DPI", "Win-Sperre"}
+	names := [6]string{"Licht", "Tasten", "Maus", "DPI", "Win-Sperre", "SOCD"}
 	for i, d := range p.Details() {
 		on := s.parts&preset.Part(1<<i) != 0
 		box, st := faint.Render("○"), dim
 		if on {
 			box, st = s.acc.Render("●"), plain
 		}
-		head := box + " " + s.acc.Render(string("ltmdw"[i])) + " " + st.Render(pad(names[i], 11))
+		head := box + " " + s.acc.Render(string("ltmdwo"[i])) + " " + st.Render(pad(names[i], 11))
 		for l := range strings.SplitSeq(ansi.Wordwrap(d, w-4-15, " "), "\n") {
 			right = append(right, s.zones.mark(fmt.Sprint("part:", i), pad(head+dim.Render(l), w-4)))
 			head = strings.Repeat(" ", 15)
@@ -643,7 +790,7 @@ func (s screen) viewPresets() (string, string) {
 		add(dim, "DPI bleibt normalerweise gleich, damit dein Zielgefühl stimmt. Die Win-Sperre blockiert auch Hyprland-Kürzel.", "")
 	}
 	return top + beside(strings.Join(left, "\n"), 26, s.box(p.Name, right, w)),
-		"↑↓ wählen · Enter anwenden · l/t/m/d/w Teil an/aus · u zurücknehmen"
+		"↑↓ wählen · Enter anwenden · l/t/m/d/w/o Teil an/aus · u zurücknehmen"
 }
 
 // ---- Profile
@@ -652,19 +799,21 @@ func (s screen) viewProfiles() (string, string) {
 	if s.modal() {
 		return s.under("", "", "")
 	}
-	help := "Enter laden · s speichern · n umbenennen · x löschen"
-	if len(s.profiles) == 0 {
-		return "\n  " + plain.Render("Noch keine Profile.") + "\n\n  " +
-			dim.Render("Ein Profil merkt sich alles von Tastatur und Maus."), "s aktuellen Stand speichern"
-	}
-	lines := []string{s.acc.Bold(true).Render("Eigene Profile"), ""}
-	from, to := window(len(s.profiles), s.Model.row, s.H-2)
-	for i := from; i < to; i++ {
-		n := "  " + plain.Render(s.profiles[i])
+	help := "Enter laden · + speichern · n umbenennen · x löschen"
+	entry := func(i int, text string) string {
+		n := "  " + plain.Render(text)
 		if i == s.Model.row {
-			n = s.acc.Render("▌ ") + strong.Render(s.profiles[i])
+			n = s.acc.Render("▌ ") + strong.Render(text)
 		}
-		lines = append(lines, s.zones.mark(fmt.Sprint("row:", i), pad(n, 44)))
+		return s.zones.mark(fmt.Sprint("row:", i), pad(n, 44))
+	}
+	lines := []string{s.acc.Bold(true).Render("EIGENE PROFILE"), "", entry(0, "+ Aktuellen Stand speichern"), ""}
+	if len(s.profiles) == 0 {
+		lines = append(lines, "  "+dim.Render("Noch keine Profile. Ein Profil merkt sich alles von Tastatur und Maus."))
+	}
+	from, to := window(len(s.profiles), max(s.Model.row-1, 0), s.H-4)
+	for i := from; i < to; i++ {
+		lines = append(lines, entry(i+1, s.profiles[i]))
 	}
 	return strings.Join(lines, "\n"), help
 }
@@ -690,7 +839,18 @@ func (s screen) viewModal(room int) (string, string) {
 			find = s.acc.Render("Suche ") + strong.Render(s.list.filter) + s.acc.Render("█") + dim.Render(fmt.Sprintf("  %d Treffer", len(items)))
 		}
 		lines := []string{find}
-		from, to := window(len(items), s.list.at, max(min(room-3, 16), 3))
+		if len(s.list.cats) > 0 {
+			var c []string
+			for i, x := range s.list.cats {
+				st := dim
+				if i == s.list.cat && s.list.filter == "" {
+					st = s.acc.Bold(true).Underline(true)
+				}
+				c = append(c, s.zones.mark(fmt.Sprint("cat:", i), st.Render(x.name)))
+			}
+			lines = append(lines, strings.Join(c, " "))
+		}
+		from, to := window(len(items), s.list.at, max(min(room-2-len(lines), 16), 3))
 		for i := from; i < to; i++ {
 			n := "  " + plain.Render(items[i])
 			if i == s.list.at {
@@ -698,7 +858,7 @@ func (s screen) viewModal(room int) (string, string) {
 			}
 			lines = append(lines, s.zones.mark(fmt.Sprint("item:", i), pad(n, w-4)))
 		}
-		return s.box(s.list.title, lines, w), "↑↓ wählen · Enter übernehmen · Esc abbrechen"
+		return s.box(s.list.title, lines, w), map[bool]string{true: "↑↓ wählen · ←→ Gruppe · Enter übernehmen · Esc abbrechen", false: "↑↓ wählen · Enter übernehmen · Esc abbrechen"}[len(s.list.cats) > 0]
 	}
 	p := s.picker
 	hex := p.c.String()
@@ -748,24 +908,23 @@ func (s screen) viewHelp() string {
 	k := func(keys, what string) string { return "  " + s.acc.Render(pad(keys, 16)) + plain.Render(what) }
 	h := func(t string) string { return strong.Render(t) }
 	return strings.Join([]string{
-		h("Überall"),
-		k("Tab, 1–6", "Bereich wechseln"),
+		h("ÜBERALL"),
+		k("s", "SOCD für A + D sofort aus oder wieder ein, z. B. vor CS2"),
+		k("Tab, 1–7", "Bereich wechseln"),
 		k("u", "letzte Änderung zurücknehmen, auch mehrfach"),
-		k("F5 · q", "Geräte neu lesen · beenden"),
 		k("Maus", "Klick wählt und ändert, Rad blättert"),
-		k("Shift + ←→", "größere Schritte"),
-		h("Tasten"),
-		k("Leer · a · w", "Taste markieren · alle/keine · WASD markieren"),
-		k("+ - · t", "Auslösepunkt schrittweise · genau eingeben"),
-		k("r · R", "Rapid Trigger an/aus · Wege eingeben"),
-		k("f · b · e", "Farbe · Belegung · Haupt- und Fn-Ebene wechseln"),
-		h("Maus"),
-		k("Leer · Enter", "DPI-Stufe aktivieren · Wert eingeben"),
-		h("Presets und Profile"),
-		k("l t m d w", "Licht, Tasten, Maus, DPI, Win-Sperre ein-/ausschließen"),
-		k("s · n · x", "Profil speichern · umbenennen · löschen"),
+		k("F5 · q", "Geräte neu lesen · beenden"),
+		h("TASTEN AUSWÄHLEN"),
+		k("Leer · Ziehen", "markieren, mit der Maus auch mehrere am Stück"),
+		k("a · w · Esc", "alle · WASD · Auswahl leeren"),
+		k("↓ · Enter", "von der Tastatur zu den Reglern, mit ↑ zurück"),
+		h("KÜRZEL"),
+		k("+ - · t · r", "Auslösepunkt ändern · eingeben · Rapid Trigger"),
+		k("f", "Auswahl färben (Licht)"),
+		k("e · b · Entf", "Ebene · belegen · zurücksetzen (Belegung)"),
+		k("l t m d w o", "Teile eines Presets an oder aus"),
+		k("Leer · Enter", "DPI-Stufe aktivieren · Wert eingeben (Maus)"),
 		"",
 		dim.Render("Änderungen gehen sofort an die Geräte und bleiben dort gespeichert."),
-		dim.Render("Bewegte Effekte zeigt die Vorschau nur angenähert."),
 	}, "\n")
 }

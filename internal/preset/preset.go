@@ -19,9 +19,10 @@ const (
 	Mouse
 	DPI
 	WinLock
+	SOCDOff // wirkt nur bei Presets fuer Spiele, die SOCD verbieten
 
 	// Default laesst DPI (Zielgefuehl) und die Win-Taste (Hotkeys) in Ruhe.
-	Default = Light | Keys | Mouse
+	Default = Light | Keys | Mouse | SOCDOff
 )
 
 type look struct {
@@ -42,6 +43,7 @@ type Preset struct {
 	rapid      uint16 // 0: Rapid Trigger ueberall aus
 
 	winLock    bool
+	noSOCD     bool
 	rate       int
 	liftOff    float64
 	debounce   int
@@ -76,7 +78,7 @@ var All = []Preset{
 	{ID: "fps", Name: "FPS taktisch", Desc: "CS2, Valorant: schnelles Gegenstrafen, ruhiges Zielen",
 		look:   look{base: dimmed(red), main: red, second: gold, mainKeys: wasd, secondKeys: "Shift Ctrl Space R E Q 1 2 3 4", brightness: 100},
 		travel: 1200, fastTravel: 600, fastKeys: wasd, rapid: 150,
-		winLock: true, rate: 2000, liftOff: 1.0, debounce: 1, sleep: 600, dpi: 800},
+		winLock: true, noSOCD: true, rate: 2000, liftOff: 1.0, debounce: 1, sleep: 600, dpi: 800},
 	{ID: "shooter", Name: "Shooter schnell", Desc: "Overwatch, Apex, Fortnite: viel Bewegung und Tracking",
 		look:   look{base: dimmed(cyan), main: cyan, second: orange, mainKeys: wasd, secondKeys: "Shift Ctrl Space Q E R F C V 1 2 3 4", brightness: 100},
 		travel: 1200, fastTravel: 700, fastKeys: wasd + " Space Shift Ctrl", rapid: 200,
@@ -146,6 +148,9 @@ func paint(c *keyboard.Colors, k keyboard.Key, v keyboard.RGB) {
 
 // Keyboard wendet die gewaehlten Teile an. Belegung und Abtastrate bleiben.
 func (p Preset) Keyboard(s keyboard.State, lim keyboard.Limits, parts Part) keyboard.State {
+	if parts&SOCDOff != 0 && p.noSOCD {
+		s, _ = s.WithSOCD(keyboard.KeyA, keyboard.KeyD, keyboard.SOCDOff) // Ausschalten geht immer
+	}
 	base := s
 	if parts&Light != 0 {
 		if p.look.off {
@@ -205,7 +210,7 @@ func (p Preset) Mouse(s mouse.Settings, parts Part) (mouse.Settings, error) {
 }
 
 // Details beschreibt die Wirkung zeilenweise, passend zu den Parts.
-func (p Preset) Details() [5]string {
+func (p Preset) Details() [6]string {
 	light := "Tasten farbig markiert, Helligkeit " + fmt.Sprint(p.look.brightness)
 	switch {
 	case p.look.off:
@@ -217,13 +222,17 @@ func (p Preset) Details() [5]string {
 	if p.fastKeys != "" {
 		keys = fmt.Sprintf("%s %.1f mm, RT %.2f; Rest %.1f mm", p.fastKeys, float64(p.fastTravel)/1000, float64(p.rapid)/1000, float64(p.travel)/1000)
 	}
+	socd := "bleibt, wie es ist"
+	if p.noSOCD {
+		socd = "A + D aus, in CS2 verboten"
+	}
 	win := "Win-Taste frei"
 	if p.winLock {
 		win = "Win-Taste gesperrt"
 	}
-	return [5]string{light, keys,
+	return [6]string{light, keys,
 		fmt.Sprintf("%d Hz, Lift-off %.1f mm, Entprellen %d ms, Schlaf %d min", p.rate, p.liftOff, p.debounce, p.sleep/60),
-		fmt.Sprintf("aktive Stufe auf %d", p.dpi), win}
+		fmt.Sprintf("aktive Stufe auf %d", p.dpi), win, socd}
 }
 
 // Theme ist ein Farbverlauf von links nach rechts, leicht schraeg.

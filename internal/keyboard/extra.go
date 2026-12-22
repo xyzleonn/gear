@@ -126,6 +126,16 @@ func (k *Keyboard) State() (State, error) {
 	return s, errors.Join(e[:]...)
 }
 
+// PairState liest nur, was zum Umschalten eines Paars noetig ist.
+func (k *Keyboard) PairState() (State, error) {
+	var s State
+	var e [3]error
+	s.Pairs, e[0] = k.Pairs()
+	s.Travel, e[1] = k.Travel()
+	s.Rapid, e[2] = k.Rapid()
+	return s, errors.Join(e[:]...)
+}
+
 // KeepLocked nimmt fuer Tasten, die vorher und nachher gepaart sind, die Wege
 // aus from, denn die Tastatur laesst sie dort nicht aendern.
 func (s State) KeepLocked(from State) State {

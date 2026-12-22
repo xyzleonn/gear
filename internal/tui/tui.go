@@ -4,7 +4,6 @@ package tui
 import (
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,14 +20,15 @@ import (
 
 const (
 	tabLight = iota
-	tabKeys
+	tabTrigger
+	tabMap
 	tabMouse
 	tabExtras
 	tabPresets
 	tabProfiles
 )
 
-var tabs = []string{"Licht", "Tasten", "Maus", "Extras", "Presets", "Profile"}
+var tabs = []string{"LICHT", "AUSLÖSUNG", "BELEGUNG", "MAUS", "EXTRAS", "PRESETS", "PROFILE"}
 
 const (
 	frameTime = 90 * time.Millisecond
@@ -80,7 +80,9 @@ type snapshot struct {
 type Model struct {
 	w, h       int
 	tab, row   int
-	kr, kc     int // Cursor auf der Tastatur
+	kr, kc     int  // Cursor auf der Tastatur
+	onRows     bool // Regler statt Tastatur haben den Fokus
+	dragging   bool
 	layer      int // 0 Hauptebene, 1 Fn
 	picked     map[int]bool
 	parts      preset.Part
@@ -115,7 +117,7 @@ type Model struct {
 const reading = "Lese Geräte …"
 
 func New() Model {
-	return Model{w: 80, h: 24, picked: map[int]bool{}, parts: preset.Default, theme: -1, load: load,
+	return Model{w: 80, h: 24, picked: map[int]bool{}, parts: preset.Default, theme: -1, load: load, onRows: true,
 		zones: &zones{}, profiles: profile.List(), busy: true, status: reading}
 }
 
@@ -215,7 +217,7 @@ func (m *Model) change(group string, fn func()) tea.Cmd {
 		m.say("Ändere …")
 	}
 	delay := 600 * time.Millisecond
-	if kb && !ms && old.kb.Light != m.kb.Light {
+	if kb && !ms && (old.kb.Light != m.kb.Light || old.kb.Pairs != m.kb.Pairs) {
 		delay = 150 * time.Millisecond
 	}
 	return tea.Tick(delay, func(time.Time) tea.Msg { return flushMsg(n) })
@@ -353,6 +355,17 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		return m.key(msg)
 	case tea.MouseClickMsg:
 		return m.click(msg)
+	case tea.MouseReleaseMsg:
+		m.dragging = false
+	case tea.MouseMotionMsg:
+		// Ziehen markiert weitere Tasten.
+		if id, _ := m.zones.hit(msg.X, msg.Y); m.dragging && strings.HasPrefix(id, "key:") && !m.modal() {
+			n, _ := strconv.Atoi(id[4:])
+			if m.kr != n/100 || m.kc != n%100 {
+				m.kr, m.kc = n/100, n%100
+				m.mark(m.cursor().Slot(), true)
+			}
+		}
 	case tea.MouseWheelMsg:
 		code := tea.KeyUp
 		if msg.Button == tea.MouseWheelDown {
@@ -410,9 +423,12 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case "shift+tab":
 		m.open((m.tab + len(tabs) - 1) % len(tabs))
 		return m, nil
-	case "1", "2", "3", "4", "5", "6":
+	case "1", "2", "3", "4", "5", "6", "7":
 		m.open(int(s[0] - '1'))
 		return m, nil
+	case "s":
+		c := m.change(fmt.Sprint("socd", m.seq), m.toggleSOCD)
+		return m, c
 	case "u", "ctrl+z":
 		c := m.change("", m.undoLast)
 		return m, c
@@ -425,19 +441,39 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		return m, nil
 	}
 	var c tea.Cmd
-	group := fmt.Sprint(m.tab, "/", m.row, "/", m.kr, "/", m.kc, "/", s == "enter")
+	group := fmt.Sprint(m.tab, "/", m.row, "/", m.onRows, "/", m.kr, "/", m.kc, "/", s == "enter")
 	w := m.change(group, func() { c = m.tabKey(s) })
 	return m, tea.Batch(w, c)
 }
 
-func (m *Model) open(tab int) { m.tab, m.row = tab, 0 }
+func (m *Model) open(tab int) {
+	m.tab, m.row = tab, 0
+	m.onRows = tab != tabTrigger && tab != tabMap
+}
+
+func (m *Model) toggleSOCD() {
+	if m.kb == nil {
+		m.fail(errors.New("Tastatur nicht erreichbar"))
+		return
+	}
+	s, err := profile.ToggleSOCD(m.kb.State)
+	if err != nil {
+		m.fail(err)
+		return
+	}
+	m.kb.State = s
+}
 
 func (m *Model) tabKey(s string) tea.Cmd {
 	switch m.tab {
 	case tabLight:
-		m.keyLight(s)
-	case tabKeys:
-		m.keyKeys(s)
+		if !m.keyBoard(s) {
+			m.keyLight(s)
+		}
+	case tabTrigger:
+		m.keyTrigger(s)
+	case tabMap:
+		m.keyMap(s)
 	case tabMouse:
 		m.keyMouse(s)
 	case tabExtras:
@@ -472,6 +508,8 @@ func (m Model) click(msg tea.MouseClickMsg) (Model, tea.Cmd) {
 		case "swatch":
 			m.picker.row, m.picker.hex = 3, ""
 			m.picker.set(palette[n])
+		case "cat":
+			m.list.cat, m.list.at = n, 0
 		case "ok":
 			return press(tea.KeyEnter, "")
 		case "yes":
@@ -487,19 +525,23 @@ func (m Model) click(msg tea.MouseClickMsg) (Model, tea.Cmd) {
 	case "help":
 		m.help = true
 	case "row":
-		again := m.row == n
-		m.row = n
+		again := m.row == n && m.onRows
+		m.row, m.onRows = n, true
 		if again {
 			return press(tea.KeyEnter, "")
 		}
 	case "less":
-		m.row = n
+		m.row, m.onRows = n, true
 		return press(tea.KeyLeft, "")
 	case "more":
-		m.row = n
+		m.row, m.onRows = n, true
 		return press(tea.KeyRight, "")
+	case "socd":
+		return press('s', "s")
+	case "group":
+		m.pickGroup(n)
 	case "bar":
-		m.row = n
+		m.row, m.onRows = n, true
 		c := m.change("balken", func() {
 			if m.tab == tabLight && n == 2 {
 				m.kb.Light = m.kb.Light.WithBrightness(byte(at*100 + 0.5))
@@ -509,21 +551,23 @@ func (m Model) click(msg tea.MouseClickMsg) (Model, tea.Cmd) {
 		})
 		return m, c
 	case "effect":
-		m.row = 0
+		m.row, m.onRows = 0, true
 		c := m.change("effekt", func() { m.kb.Light = m.kb.Light.WithEffect(keyboard.Effects[n].ID) })
 		return m, c
 	case "part":
 		m.parts ^= preset.Part(1 << n)
 	case "key":
-		if m.tab != tabKeys {
-			m.open(tabKeys)
+		if m.tab == tabPresets {
+			return m, nil
 		}
-		r, col := n/100, n%100
-		again := r == m.kr && col == m.kc
-		m.kr, m.kc = r, col
-		if again || msg.Button == tea.MouseRight {
-			return press(tea.KeySpace, "")
+		m.kr, m.kc = n/100, n%100
+		if m.tab == tabMap {
+			m.picked = map[int]bool{}
+			m.onRows = false
+			return m, nil
 		}
+		m.toggleMark()
+		m.dragging = true
 	}
 	return m, nil
 }
@@ -590,9 +634,13 @@ func (m *Model) setTheme(i int) {
 	m.kb.State = preset.Themes[m.theme].Apply(m.kb.State)
 }
 
-// Zeilen im Licht-Tab: Effekt, Farbe, Helligkeit, Tempo, Farbthema.
+// Zeilen im Licht-Tab: Effekt, Farbe, Helligkeit, Tempo, Farbthema, Auswahl.
 func (m *Model) keyLight(s string) {
-	if m.kb == nil || m.move(s, 5) {
+	if m.kb == nil || m.moveRows(s, 6) {
+		return
+	}
+	if s == "f" || m.row == 5 && s == "enter" {
+		m.paintKeys()
 		return
 	}
 	l := m.kb.Light
@@ -726,147 +774,6 @@ func parseMM(v string) (uint16, error) {
 	return uint16(f*1000 + 0.5), nil
 }
 
-func (m *Model) keyKeys(s string) {
-	switch s {
-	case "up":
-		m.moveKey(-1, 0)
-		return
-	case "down":
-		m.moveKey(1, 0)
-		return
-	case "left":
-		m.moveKey(0, -1)
-		return
-	case "right":
-		m.moveKey(0, 1)
-		return
-	case "space":
-		p := maps.Clone(m.picked)
-		id := m.cursor().Slot()
-		p[id] = !p[id]
-		m.picked = p
-		return
-	case "w": // die typischen Spieltasten
-		p := map[int]bool{}
-		for _, row := range keyboard.Layout {
-			for _, k := range row {
-				if strings.Contains("WASD", k.Label) {
-					p[k.Slot()] = true
-				}
-			}
-		}
-		m.picked = p
-		return
-	case "a":
-		p := map[int]bool{}
-		if !slices.ContainsFunc(m.targets(), func(k keyboard.Key) bool { return m.picked[k.Slot()] }) {
-			for _, row := range keyboard.Layout {
-				for _, k := range row {
-					p[k.Slot()] = true
-				}
-			}
-		}
-		m.picked = p
-		return
-	case "e":
-		m.layer = 1 - m.layer
-		return
-	}
-	if m.kb == nil {
-		return
-	}
-	keys := m.targets()
-	cur := m.cursor().Slot()
-	lim := m.kb.limits
-	if slices.Contains([]string{"+", "-", "t", "r", "R", "shift+r"}, s) {
-		free := slices.DeleteFunc(slices.Clone(keys), func(k keyboard.Key) bool {
-			_, locked := m.kb.Pairs.Find(k.Slot())
-			return locked
-		})
-		if len(free) == 0 {
-			m.fail(errors.New("gesperrt: Diese Taste gehört zu einem Tastenpaar (SOCD), siehe Extras"))
-			return
-		}
-		keys = free
-		if _, locked := m.kb.Pairs.Find(cur); locked {
-			cur = keys[0].Slot()
-		}
-	}
-	switch s {
-	case "f":
-		m.pick(fmt.Sprintf("Farbe für %d Taste(n)", len(keys)), m.kb.Colors[cur], false, func(m *Model, c keyboard.RGB) error {
-			for _, k := range keys {
-				for _, i := range k.LEDs() {
-					m.kb.Colors[i] = c
-				}
-			}
-			m.kb.Light = m.kb.Light.WithEffect(keyboard.EffectCustom)
-			m.theme = -1
-			return nil
-		})
-	case "+", "-":
-		d := int(max(lim.TravelStep, 50))
-		if s == "-" {
-			d = -d
-		}
-		for _, k := range keys {
-			i := k.Slot()
-			m.kb.Travel[i] = uint16(min(max(int(m.kb.Travel[i])+d, int(lim.TravelMin)), int(lim.TravelMax)))
-		}
-	case "t":
-		m.ask(fmt.Sprintf("Auslösepunkt in mm (%.2f–%.2f)", mm(lim.TravelMin), mm(lim.TravelMax)), "", func(m *Model, v string) error {
-			n, err := parseMM(v)
-			if err != nil {
-				return err
-			}
-			if n < lim.TravelMin || n > lim.TravelMax {
-				return fmt.Errorf("erlaubt sind %.2f–%.2f mm", mm(lim.TravelMin), mm(lim.TravelMax))
-			}
-			for _, k := range keys {
-				m.kb.Travel[k.Slot()] = n
-			}
-			return nil
-		})
-	case "r":
-		on := !m.kb.Rapid[cur].On
-		for _, k := range keys {
-			m.kb.Rapid[k.Slot()].On = on
-		}
-	case "R", "shift+r":
-		m.ask("Rapid Trigger Drücken/Loslassen in mm, z. B. 0.3/0.3", "", func(m *Model, v string) error {
-			a, b, two := strings.Cut(v, "/")
-			if !two {
-				b = a
-			}
-			press, e1 := parseMM(a)
-			release, e2 := parseMM(b)
-			if err := errors.Join(e1, e2); err != nil {
-				return err
-			}
-			if min(press, release) < lim.RapidMin || max(press, release) > lim.RapidMax {
-				return fmt.Errorf("erlaubt sind %.2f–%.2f mm", mm(lim.RapidMin), mm(lim.RapidMax))
-			}
-			for _, k := range keys {
-				m.kb.Rapid[k.Slot()] = keyboard.Rapid{On: true, Press: press, Release: release}
-			}
-			return nil
-		})
-	case "b", "enter":
-		layer := m.layer
-		title := "Neue Belegung für " + m.cursor().Label
-		if layer == 1 {
-			title += " (mit Fn)"
-		}
-		m.choose(title, keyboard.ActionNames(), m.kb.Keymap[layer][cur].String(), func(m *Model, v string) error {
-			a, err := keyboard.ParseAction(v)
-			if err == nil {
-				m.kb.Keymap[layer][cur] = a
-			}
-			return err
-		})
-	}
-}
-
 func mm(v uint16) float64 { return float64(v) / 1000 }
 
 // Zeilen im Maus-Tab: 0 bis 7 Werte, ab stageRow DPI, danach Tasten 2 bis 6.
@@ -959,8 +866,7 @@ func (m *Model) keyMouse(s string) {
 	m.ms.set = st
 }
 
-// Plaetze der Tasten A und D.
-const keyA, keyD = 2*keyboard.Cols + 1, 2*keyboard.Cols + 3
+const keyA, keyD = keyboard.KeyA, keyboard.KeyD
 
 var socdModes = []struct {
 	mode keyboard.SOCD
@@ -992,13 +898,14 @@ func (m Model) socdIndex() int {
 func (m *Model) setSOCD(i int) error {
 	s, err := m.kb.WithSOCD(keyA, keyD, socdModes[i].mode)
 	if err == nil {
+		_ = profile.RememberSOCD(socdModes[i].mode)
 		m.kb.State = s
 	}
 	return err
 }
 
-// Zeilen im Extras-Tab: Win-Sperre, Totzone oben, Totzone unten, Abtastrate,
-// SOCD.
+// Zeilen im Extras-Tab: SOCD, Win-Sperre, Totzone oben, Totzone unten,
+// Abtastrate.
 func (m *Model) keyExtras(s string) {
 	if m.kb == nil || m.move(s, 5) {
 		return
@@ -1009,21 +916,21 @@ func (m *Model) keyExtras(s string) {
 		*v = uint16(min(max(int(*v)+clampStep(d, 10, 50), 0), keyboard.MaxDeadZone))
 	}
 	switch {
-	case m.row == 0 && (d != 0 || s == "enter" || s == "space"):
+	case m.row == 1 && (d != 0 || s == "enter" || s == "space"):
 		*e = e.WithWinLock(!e.WinLock())
-	case m.row == 1 && d != 0:
-		dead(&e.DeadTop)
 	case m.row == 2 && d != 0:
+		dead(&e.DeadTop)
+	case m.row == 3 && d != 0:
 		dead(&e.DeadBottom)
-	case m.row == 4 && d != 0:
+	case m.row == 0 && d != 0:
 		if err := m.setSOCD(min(max(m.socdIndex()+one(d), 0), len(socdModes)-1)); err != nil {
 			m.fail(err)
 		}
-	case m.row == 4 && (s == "enter" || s == "space"):
+	case m.row == 0 && (s == "enter" || s == "space"):
 		m.choose("SOCD: A und D zugleich gedrückt", socdNames(), socdModes[m.socdIndex()].name, func(m *Model, v string) error {
 			return m.setSOCD(slices.Index(socdNames(), v))
 		})
-	case m.row == 3 && (d != 0 || s == "enter"):
+	case m.row == 4 && (d != 0 || s == "enter"):
 		// Bewusst nur ueber die Auswahl: die Tastatur startet dabei neu.
 		var names []string
 		for _, r := range keyboard.Rates {
@@ -1041,8 +948,8 @@ func (m *Model) keyPresets(s string) {
 		return
 	}
 	switch s {
-	case "l", "t", "m", "d", "w":
-		m.parts ^= preset.Part(1 << strings.Index("ltmdw", s))
+	case "l", "t", "m", "d", "w", "o":
+		m.parts ^= preset.Part(1 << strings.Index("ltmdwo", s))
 	case "enter":
 		p := preset.All[m.row]
 		var missing []string
@@ -1073,16 +980,16 @@ func (m *Model) keyPresets(s string) {
 }
 
 func (m *Model) keyProfiles(s string) tea.Cmd {
-	if m.move(s, len(m.profiles)) {
+	if m.move(s, len(m.profiles)+1) {
 		return nil
 	}
 	if m.busy || m.dirtyKb || m.dirtyMs {
-		if s == "s" || s == "n" || s == "x" || s == "enter" {
+		if s == "+" || s == "n" || s == "x" || s == "enter" {
 			m.say("Moment, die Geräte sind noch beschäftigt …")
 		}
 		return nil
 	}
-	if s == "s" {
+	if s == "+" || m.row == 0 && s == "enter" {
 		m.ask("Name für das neue Profil", "", func(m *Model, v string) error {
 			path, err := profile.Path(strings.TrimSpace(v))
 			if err != nil {
@@ -1105,10 +1012,10 @@ func (m *Model) keyProfiles(s string) tea.Cmd {
 		})
 		return nil
 	}
-	if m.row >= len(m.profiles) {
+	if m.row == 0 || m.row > len(m.profiles) {
 		return nil
 	}
-	name := m.profiles[m.row]
+	name := m.profiles[m.row-1]
 	switch s {
 	case "n":
 		m.ask("Neuer Name für "+name, name, func(m *Model, v string) error {
@@ -1125,7 +1032,7 @@ func (m *Model) keyProfiles(s string) tea.Cmd {
 				return err
 			}
 			m.profiles = profile.List()
-			m.row = min(m.row, max(len(m.profiles)-1, 0))
+			m.row = min(m.row, len(m.profiles))
 			m.say("Profil gelöscht.")
 			return nil
 		}}

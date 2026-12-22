@@ -30,6 +30,20 @@ func TestOldProfileKeepsNewSettings(t *testing.T) {
 	}
 }
 
+func TestToggleSOCDRemembersMode(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	var s keyboard.State
+	s.Travel[keyboard.KeyA], s.Rapid[keyboard.KeyA].On = 1510, true
+	on, _ := s.WithSOCD(keyboard.KeyA, keyboard.KeyD, keyboard.SOCDNeutral)
+	off, err := ToggleSOCD(on)
+	if err != nil || off != s {
+		t.Fatal(err)
+	}
+	if again, err := ToggleSOCD(off); err != nil || again != on {
+		t.Fatal("nicht wie vorher", again.Pairs[0], err)
+	}
+}
+
 func TestRenameNeverOverwrites(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	for _, n := range []string{"a", "b"} {

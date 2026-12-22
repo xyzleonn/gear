@@ -98,9 +98,10 @@ func TestEverythingFits(t *testing.T) {
 		}
 		check("Farbwähler", press(t, m, "1", "down", "enter"))
 		check("Effektliste", press(t, m, "1", "enter"))
-		check("Belegung", press(t, m, "2", "b"))
+		check("Belegung", press(t, m, "3", "b"))
+		check("Auswahl", press(t, m, "2", "w", "enter", "enter"))
 		check("Hilfe", press(t, m, "?"))
-		check("Löschen", press(t, m, "6", "x"))
+		check("Löschen", press(t, m, "7", "down", "x"))
 	}
 	if !strings.Contains(size(ready(t), 60, 20).View().Content, "zu klein") {
 		t.Error("kleines Fenster nicht gemeldet")
@@ -126,7 +127,7 @@ func TestLightKeysChangeStateAndUndo(t *testing.T) {
 }
 
 func TestPresetAppliesOnlyChosenPartsAndUndoes(t *testing.T) {
-	m := press(t, ready(t), "5")
+	m := press(t, ready(t), "6")
 	kb, ms := m.kb.State, m.ms.set
 	m = press(t, m, "enter")
 	if m.kb.Rapid[16+15].On != true || m.ms.set.Rate() != 2000 || m.ms.set.DPI != ms.DPI || m.kb.Extra != kb.Extra || !m.dirtyKb || !m.dirtyMs {
@@ -145,7 +146,7 @@ func TestPresetAppliesOnlyChosenPartsAndUndoes(t *testing.T) {
 func TestMissingMouseIsReportedOnPreset(t *testing.T) {
 	m := ready(t)
 	m.ms = nil
-	m = press(t, m, "5", "enter")
+	m = press(t, m, "6", "enter")
 	n, _ := m.Update(doneMsg{note: "Gespeichert."})
 	if m = n.(Model); !m.bad || !strings.Contains(m.status, "Maus") {
 		t.Fatal(m.status)
@@ -181,7 +182,7 @@ func TestClicks(t *testing.T) {
 		if m.cursor().Label != "A" {
 			t.Fatal("Taste", m.cursor())
 		}
-		m = clickOn(t, clickOn(t, m, "tab:2"), "more:0")
+		m = clickOn(t, clickOn(t, m, "tab:3"), "more:0")
 		if m.ms.set.Rate() != 2000 {
 			t.Fatal("Rate", m.ms.set.Rate())
 		}
@@ -189,11 +190,11 @@ func TestClicks(t *testing.T) {
 }
 
 func TestFnLayerAndMouseButton(t *testing.T) {
-	m := press(t, ready(t), "2", "e", "b", "l", "a", "u", "t", "e", "r", "enter")
+	m := press(t, ready(t), "3", "e", "b", "l", "a", "u", "t", "e", "r", "enter")
 	if m.kb.Keymap[1][0].String() != "lauter" || m.kb.Keymap[0][0] != (keyboard.Action{}) {
 		t.Fatal(m.kb.Keymap[1][0])
 	}
-	m = press(t, m, "3")
+	m = press(t, m, "4")
 	for range stageRow + 4 {
 		m = press(t, m, "down")
 	}
@@ -207,7 +208,7 @@ func TestPairedKeyIsExplained(t *testing.T) {
 	m := ready(t)
 	m.kb.Pairs[0] = keyboard.NewPair(keyboard.SOCDLast, 0, 1, 1100, true)
 	m = press(t, m, "2", "+")
-	if !m.bad || m.kb.Travel[0] != 1100 || !strings.Contains(m.View().Content, "SOCD mit 1") {
+	if !m.bad || m.kb.Travel[0] != 1100 || !strings.Contains(m.View().Content, "SOCD mit 1,") {
 		t.Fatal(m.status)
 	}
 	m = press(t, m, "right", "right", "space", "left", "space", "+") // 2 und gesperrte 1
@@ -217,7 +218,8 @@ func TestPairedKeyIsExplained(t *testing.T) {
 }
 
 func TestSOCDRow(t *testing.T) {
-	m := press(t, ready(t), "4", "down", "down", "down", "down", "enter", "l", "e", "t", "z", "enter")
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	m := press(t, ready(t), "5", "enter", "l", "e", "t", "z", "enter")
 	if m.kb.SOCD(keyA, keyD) != keyboard.SOCDLast || !m.dirtyKb {
 		t.Fatal(m.kb.Pairs[0])
 	}
@@ -238,7 +240,7 @@ func TestProfileDeleteNeedsYes(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	m := ready(t)
 	m.profiles = []string{"gaming"}
-	m = press(t, m, "6", "x", "n")
+	m = press(t, m, "7", "down", "x", "n")
 	if m.modal() || m.status != "Abgebrochen." || len(m.profiles) != 1 {
 		t.Fatal(m.status)
 	}
@@ -258,7 +260,7 @@ func TestSleepingMouseIsRetried(t *testing.T) {
 }
 
 func TestQWhileTypingIsText(t *testing.T) {
-	m := press(t, ready(t), "2", "b", "q")
+	m := press(t, ready(t), "3", "b", "q")
 	if m.list == nil || m.list.filter != "q" || m.quitting {
 		t.Fatal("q beendet während der Eingabe")
 	}
@@ -302,7 +304,7 @@ func TestTravelOnlyForPickedKeys(t *testing.T) {
 }
 
 func TestMouseStage(t *testing.T) {
-	m := press(t, ready(t), "3", "down", "down", "down", "down", "down", "down", "down", "down", "space")
+	m := press(t, ready(t), "4", "down", "down", "down", "down", "down", "down", "down", "down", "space")
 	if m.ms.set.Active() != 0 {
 		t.Fatal(m.ms.set.Active())
 	}
@@ -330,5 +332,74 @@ func TestQuitWaitsForWrite(t *testing.T) {
 	n, c := m.Update(tea.KeyPressMsg{Code: 'q', Text: "q"})
 	if c != nil || !n.(Model).quitting {
 		t.Fatal("beendet vor dem Schreiben")
+	}
+}
+
+func TestQuickSOCDToggle(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	for tab := range tabs { // wirkt in jedem Bereich
+		m := size(ready(t), 80, 24)
+		m.kb.State, _ = m.kb.WithSOCD(keyA, keyD, keyboard.SOCDNeutral)
+		on := m.kb.State
+		m = press(t, m, string(rune('1'+tab)), "s")
+		if m.kb.SOCD(keyA, keyD) != keyboard.SOCDOff || !strings.Contains(m.View().Content, "SOCD aus") {
+			t.Fatal(tabs[tab], "nicht aus")
+		}
+		if m = clickOn(t, m, "socd"); m.kb.State != on {
+			t.Fatal(tabs[tab], "nicht wie vorher")
+		}
+	}
+}
+
+func TestSelectionGroupsAndRows(t *testing.T) {
+	m := press(t, ready(t), "2", "w", "enter", "right")
+	if len(m.picked) != 4 || m.kb.Travel[keyA] != 1150 || m.kb.Travel[0] != 1100 {
+		t.Fatal(m.picked, m.kb.Travel[keyA])
+	}
+	m = press(t, m, "down", "right", "down", "right") // RT an, Druecken hoeher
+	if r := m.kb.Rapid[keyA]; !r.On || r.Press <= r.Release {
+		t.Fatal(r)
+	}
+	if g := m.alikes(); len(g) != 2 || len(g[1].keys) != 4 {
+		t.Fatal(g)
+	}
+	m = size(press(t, m, "esc", "up", "up", "up", "up", "esc"), 150, 50)
+	if len(m.picked) != 0 {
+		t.Fatal("Auswahl nicht geleert")
+	}
+	if m = clickOn(t, m, "group:1"); m.selection() != "WASD" {
+		t.Fatal(m.selection())
+	}
+}
+
+func TestDragMarksKeys(t *testing.T) {
+	m := clickOn(t, press(t, size(ready(t), 80, 24), "2"), "key:201")
+	for _, r := range m.zones.rects {
+		if r.id == "key:202" {
+			n, _ := m.Update(tea.MouseMotionMsg{X: r.x, Y: r.y})
+			m = n.(Model)
+			break
+		}
+	}
+	if len(m.picked) != 2 {
+		t.Fatal(m.picked)
+	}
+}
+
+func TestFactoryKeysAreKnown(t *testing.T) {
+	for _, row := range keyboard.Layout {
+		for _, k := range row {
+			if factory(k) == (keyboard.Action{}) {
+				t.Error(k.Label)
+			}
+		}
+	}
+	m := press(t, ready(t), "3", "b", "right", "right", "enter")
+	if m.kb.Keymap[0][0].String() != "f1" {
+		t.Fatal(m.kb.Keymap[0][0])
+	}
+	m.onRows, m.row = true, 2
+	if m = press(t, m, "enter"); m.kb.Keymap[0][0] != factory(m.cursor()) {
+		t.Fatal("nicht zurückgesetzt")
 	}
 }

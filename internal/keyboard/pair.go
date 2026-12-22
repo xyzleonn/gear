@@ -17,6 +17,12 @@ const (
 	pairRS = 1
 )
 
+// Plaetze der Tasten A und D.
+const (
+	KeyA = 2*Cols + 1
+	KeyD = 2*Cols + 3
+)
+
 // SOCD legt fest, was gilt, wenn beide Tasten zugleich gedrueckt sind.
 type SOCD byte
 
