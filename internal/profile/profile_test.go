@@ -12,8 +12,9 @@ import (
 func TestOldProfileKeepsNewSettings(t *testing.T) {
 	base := keyboard.State{Extra: keyboard.Extra{Rate: 8000, DeadTop: 160}}
 	old := FromKeyboard(keyboard.State{})
-	old.Extra = nil
-	if s, err := old.Over(base); err != nil || s.Extra != base.Extra {
+	old.Extra, old.Pairs = nil, nil
+	base.Pairs[2] = keyboard.NewPair(keyboard.SOCDLast, 31, 33, 1500, true)
+	if s, err := old.Over(base); err != nil || s.Extra != base.Extra || s.Pairs != base.Pairs {
 		t.Fatal(s.Extra, err)
 	}
 	var ms mouse.Settings

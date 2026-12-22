@@ -205,7 +205,7 @@ func TestFnLayerAndMouseButton(t *testing.T) {
 
 func TestPairedKeyIsExplained(t *testing.T) {
 	m := ready(t)
-	m.kb.Pairs[0] = keyboard.Pair{Mode: 2, A: 0, B: 1}
+	m.kb.Pairs[0] = keyboard.NewPair(keyboard.SOCDLast, 0, 1, 1100, true)
 	m = press(t, m, "2", "+")
 	if !m.bad || m.kb.Travel[0] != 1100 || !strings.Contains(m.View().Content, "SOCD mit 1") {
 		t.Fatal(m.status)
@@ -213,6 +213,24 @@ func TestPairedKeyIsExplained(t *testing.T) {
 	m = press(t, m, "right", "right", "space", "left", "space", "+") // 2 und gesperrte 1
 	if m.bad || m.kb.Travel[1] != 1100 || m.kb.Travel[2] != 1150 {
 		t.Fatal(m.status, m.kb.Travel[:3])
+	}
+}
+
+func TestSOCDRow(t *testing.T) {
+	m := press(t, ready(t), "4", "down", "down", "down", "down", "enter", "l", "e", "t", "z", "enter")
+	if m.kb.SOCD(keyA, keyD) != keyboard.SOCDLast || !m.dirtyKb {
+		t.Fatal(m.kb.Pairs[0])
+	}
+	// Die Tastatur meldet nach dem Schreiben andere Wege fuer A und D.
+	now := m.kb.State
+	now.Travel[keyA] = 1510
+	n, _ := m.Update(doneMsg{kb: &now, note: "ok"})
+	m = n.(Model)
+	if m.kb.Travel[keyA] != 1510 {
+		t.Fatal("Anzeige nicht angeglichen")
+	}
+	if m = press(t, m, "left"); m.kb.SOCD(keyA, keyD) != keyboard.SOCDOff {
+		t.Fatal(m.kb.Pairs[0])
 	}
 }
 

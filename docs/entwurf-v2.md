@@ -9,5 +9,6 @@
 - **Tool neu:** Farbwähler, Farbthemen, Rückgängig, Profile umbenennen/löschen, Maus-Bedienung, Hilfe, Presets.
 - **Presets** ändern Licht, Auslösepunkte, Rapid Trigger, Win-Sperre und Mauswerte. DPI nur auf Wunsch, damit das Zielgefühl bleibt. Belegungen und Tastatur-Abtastrate ändern sie nie.
 - **Alte Profile** bleiben ladbar; fehlende Werte bleiben am Gerät unverändert.
-- **Nicht dabei:** Makros, SOCD, Sensorwinkel (Maus liefert dort keine gültigen Werte), Firmware, Werksreset.
+- **Nicht dabei:** Makros, Sensorwinkel (Maus liefert dort keine gültigen Werte), Firmware, Werksreset.
 - **Prüfung:** Tests ohne Gerät; jeder neue Schreibweg einmal am Gerät mit Zurückstellen.
+- **Nachtrag:** SOCD für A und D ist seitdem eingebaut, andere Tastenpaare bleiben unberührt.

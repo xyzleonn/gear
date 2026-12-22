@@ -68,7 +68,7 @@ func TestPresetsAreValidAndRespectParts(t *testing.T) {
 
 func TestPresetLeavesPairedKeysAlone(t *testing.T) {
 	var base keyboard.State
-	base.Pairs[0] = keyboard.Pair{Mode: 2, A: 31, B: 33}
+	base.Pairs[0] = keyboard.NewPair(keyboard.SOCDLast, 31, 33, 1510, true)
 	base.Travel[31], base.Rapid[31].On = 1510, true
 	got := All[0].Keyboard(base, lim, Default)
 	if got.Travel[31] != 1510 || !got.Rapid[31].On || got.Travel[17] != 600 || got.Colors[31] == (keyboard.RGB{}) {

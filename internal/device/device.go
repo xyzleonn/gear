@@ -42,25 +42,26 @@ func wrap(who string, err error) error {
 }
 
 // ApplyKeyboard schreibt, was sich gegenueber base geaendert hat. Startet die
-// Tastatur dabei neu, wartet es und prueft die neue Abtastrate.
-func ApplyKeyboard(s, base keyboard.State) error {
+// Tastatur dabei neu, wartet es und prueft die neue Abtastrate. now ist der
+// Stand, der danach gilt.
+func ApplyKeyboard(s, base keyboard.State) (now keyboard.State, err error) {
 	restarted := false
-	err := Keyboard(func(k *keyboard.Keyboard) (err error) { restarted, err = k.Apply(s, base); return })
+	err = Keyboard(func(k *keyboard.Keyboard) (err error) { now, restarted, err = k.Apply(s, base); return })
 	if err != nil || !restarted {
-		return err
+		return now, err
 	}
 	for end := time.Now().Add(8 * time.Second); ; {
 		time.Sleep(700 * time.Millisecond)
 		var got keyboard.Extra
 		err := Keyboard(func(k *keyboard.Keyboard) (err error) { got, err = k.Extra(); return })
 		if err == nil && got == s.Extra {
-			return nil
+			return now, nil
 		}
 		if time.Now().After(end) {
 			if err == nil {
 				err = errors.New("Tastatur: neue Abtastrate wurde nicht übernommen")
 			}
-			return err
+			return now, err
 		}
 	}
 }
@@ -104,7 +105,7 @@ func Apply(p profile.Profile) error {
 		var base, want keyboard.State
 		if base, e1 = ReadKeyboard(); e1 == nil {
 			if want, e1 = p.Keyboard.Over(base); e1 == nil {
-				e1 = ApplyKeyboard(want, base)
+				_, e1 = ApplyKeyboard(want, base)
 			}
 		}
 	}

@@ -21,7 +21,8 @@ type Keyboard struct {
 	Travel keyboard.Travel `json:"ausloesepunkte_um"`
 	Rapid  keyboard.Rapids `json:"rapid_trigger"`
 	Keymap keyboard.Keymap `json:"belegung"`
-	Extra  *keyboard.Extra `json:"extras,omitempty"` // seit v2
+	Extra  *keyboard.Extra `json:"extras,omitempty"`      // seit v2
+	Pairs  *keyboard.Pairs `json:"tastenpaare,omitempty"` // seit v3
 }
 
 type Mouse struct {
@@ -40,7 +41,7 @@ type Profile struct {
 }
 
 func FromKeyboard(s keyboard.State) *Keyboard {
-	return &Keyboard{hex.EncodeToString(s.Light.Bytes()), s.Colors, s.Travel, s.Rapid, s.Keymap, &s.Extra}
+	return &Keyboard{hex.EncodeToString(s.Light.Bytes()), s.Colors, s.Travel, s.Rapid, s.Keymap, &s.Extra, &s.Pairs}
 }
 
 // Over legt das Profil ueber den Stand base.
@@ -53,9 +54,12 @@ func (p *Keyboard) Over(base keyboard.State) (keyboard.State, error) {
 	if err != nil {
 		return base, err
 	}
-	s := keyboard.State{Light: l, Colors: p.Colors, Travel: p.Travel, Rapid: p.Rapid, Keymap: p.Keymap, Extra: base.Extra}
+	s := keyboard.State{Light: l, Colors: p.Colors, Travel: p.Travel, Rapid: p.Rapid, Keymap: p.Keymap, Extra: base.Extra, Pairs: base.Pairs}
 	if p.Extra != nil {
 		s.Extra = *p.Extra
+	}
+	if p.Pairs != nil {
+		s.Pairs = *p.Pairs
 	}
 	return s.KeepLocked(base), nil
 }

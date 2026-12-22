@@ -12,9 +12,6 @@ const (
 	subDeadZone   = 0x0b
 	subReportRate = 0x46
 	subRestart    = 0x4e
-	subPair       = 0x20
-	pairGet       = 1
-	pairCount     = 20
 
 	// MaxDeadZone ist eine eigene, vorsichtige Grenze (Tausendstel mm).
 	MaxDeadZone = 500
@@ -105,52 +102,7 @@ func (k *Keyboard) SetExtra(e Extra) (restarted bool, err error) {
 	return true, nil
 }
 
-// Pair verbindet zwei Tasten (SOCD, Rappy Snappy). Solange es besteht, sperrt
-// die Tastatur Ausloesepunkt und Rapid Trigger beider Tasten.
-type Pair struct {
-	Mode byte // 0: nicht belegt
-	A, B int8 // Plaetze
-}
-
-func (p Pair) Name() string {
-	switch {
-	case p.Mode == 1:
-		return "Rappy Snappy"
-	case p.Mode >= 2 && p.Mode <= 5:
-		return "SOCD"
-	}
-	return "Tastenpaar"
-}
-
-type Pairs [pairCount]Pair
-
-// Find liefert das Paar, zu dem die Taste gehoert.
-func (p Pairs) Find(slot int) (Pair, bool) {
-	for _, x := range p {
-		if x.Mode != 0 && (int(x.A) == slot || int(x.B) == slot) {
-			return x, true
-		}
-	}
-	return Pair{}, false
-}
-
-func (k *Keyboard) Pairs() (Pairs, error) {
-	var out Pairs
-	for i := range out {
-		r, err := k.send([packetSize]byte{cmdGetValue, subCustom, subPair, 0, 0, pairGet, byte(i), 0, byte(i)})
-		if err != nil {
-			return out, err
-		}
-		if r[7] == 0 || r[13] >= Rows || r[14] >= Cols || r[15] >= Rows || r[16] >= Cols {
-			continue
-		}
-		out[i] = Pair{r[7], int8(r[13]*Cols + r[14]), int8(r[15]*Cols + r[16])}
-	}
-	return out, nil
-}
-
-// State ist alles, was das Tool an der Tastatur aendern kann. Pairs wird nur
-// gelesen.
+// State ist alles, was das Tool an der Tastatur aendern kann.
 type State struct {
 	Pairs  Pairs
 	Light  Light
@@ -174,21 +126,50 @@ func (k *Keyboard) State() (State, error) {
 	return s, errors.Join(e[:]...)
 }
 
-// KeepLocked uebernimmt, was die Tastatur nicht aendern laesst, aus base.
-func (s State) KeepLocked(base State) State {
-	s.Pairs = base.Pairs
+// KeepLocked nimmt fuer Tasten, die vorher und nachher gepaart sind, die Wege
+// aus from, denn die Tastatur laesst sie dort nicht aendern.
+func (s State) KeepLocked(from State) State {
 	for i := range Slots {
-		if _, ok := base.Pairs.Find(i); ok {
-			s.Travel[i], s.Rapid[i] = base.Travel[i], base.Rapid[i]
+		_, was := from.Pairs.Find(i)
+		if _, is := s.Pairs.Find(i); is && was {
+			s.Travel[i], s.Rapid[i] = from.Travel[i], from.Rapid[i]
 		}
 	}
 	return s
 }
 
-// Apply schreibt die Teile, die sich von base unterscheiden.
-func (k *Keyboard) Apply(s, base State) (restarted bool, err error) {
-	s = s.KeepLocked(base)
+// Apply schreibt die Teile, die sich von base unterscheiden, und liefert den
+// Stand, der danach gilt.
+func (k *Keyboard) Apply(s, base State) (now State, restarted bool, err error) {
 	var e []error
+	if s.Pairs != base.Pairs {
+		// Ein neues Paar sperrt seine Tasten: deren Wege vorher schreiben.
+		travel, rapid := base.Travel, base.Rapid
+		for i := range Slots {
+			_, was := base.Pairs.Find(i)
+			if _, is := s.Pairs.Find(i); is && !was {
+				travel[i], rapid[i] = s.Travel[i], s.Rapid[i]
+			}
+		}
+		var e [5]error
+		if travel != base.Travel {
+			e[0] = k.SetTravel(travel)
+		}
+		if rapid != base.Rapid {
+			e[1] = k.SetRapid(rapid)
+		}
+		if err := errors.Join(e[:]...); err != nil {
+			return s, false, err
+		}
+		e[2] = k.SetPairs(s.Pairs)
+		base.Travel, e[3] = k.Travel()
+		base.Rapid, e[4] = k.Rapid()
+		if err := errors.Join(e[:]...); err != nil {
+			return s, false, err
+		}
+		base.Pairs = s.Pairs
+	}
+	s = s.KeepLocked(base)
 	if s.Colors != base.Colors {
 		e = append(e, k.SetColors(s.Colors))
 	}
@@ -209,5 +190,5 @@ func (k *Keyboard) Apply(s, base State) (restarted bool, err error) {
 		restarted, err = k.SetExtra(s.Extra)
 		e = append(e, err)
 	}
-	return restarted, errors.Join(e...)
+	return s, restarted, errors.Join(e...)
 }

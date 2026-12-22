@@ -466,17 +466,17 @@ func (s screen) viewKeys() (string, string) {
 		layer = "Fn"
 	}
 	if p, ok := s.kb.Pairs.Find(i); ok {
-		other := p.A
-		if int(p.A) == i {
-			other = p.B
+		other := p.A()
+		if other == i {
+			other = p.B()
 		}
 		name := "?"
-		for _, k := range keyboard.Layout[int(other)/keyboard.Cols] {
-			if k.Slot() == int(other) {
+		for _, k := range keyboard.Layout[other/keyboard.Cols] {
+			if k.Slot() == other {
 				name = k.Label
 			}
 		}
-		rapid = s.acc.Render(p.Name()+" mit "+name) + dim.Render("  Wege gesperrt, nur in ATK HUB änderbar")
+		rapid = s.acc.Render(p.Name()+" mit "+name) + dim.Render("  Wege gesperrt, siehe Extras")
 	}
 	label := func(t string) string { return dim.Render(pad(t, 15)) }
 	info := strings.Join([]string{
@@ -575,6 +575,7 @@ func (s screen) viewExtras() (string, string) {
 		s.row(1, "Totzone oben", s.arrows(1, fmt.Sprintf("%.2f mm", mm(e.DeadTop)))),
 		s.row(2, "Totzone unten", s.arrows(2, fmt.Sprintf("%.2f mm", mm(e.DeadBottom)))),
 		s.row(3, "Abtastrate", s.arrows(3, fmt.Sprintf("%d Hz", e.Rate))),
+		s.row(4, "SOCD A + D", s.arrows(4, socdModes[s.socdIndex()].name)),
 		"",
 	}
 	hint := []string{
@@ -582,7 +583,8 @@ func (s screen) viewExtras() (string, string) {
 		"Weg ganz oben, der ignoriert wird. Mehr schützt vor versehentlichem Auslösen.",
 		"Weg ganz unten, der ignoriert wird. Mehr verhindert Aussetzer bei festem Druck.",
 		"Beim Ändern startet die Tastatur neu und ist kurz weg.",
-	}[min(s.Model.row, 3)]
+		"Was gilt, wenn A und D zugleich gedrückt sind. In CS2 auf offiziellen Servern verboten, dort ausschalten! Solange es an ist, sperrt die Tastatur Auslösepunkt und Rapid Trigger von A und D.",
+	}[min(s.Model.row, 4)]
 	for l := range strings.SplitSeq(ansi.Wordwrap(hint, s.W-4, " "), "\n") {
 		rows = append(rows, "  "+dim.Render(l))
 	}

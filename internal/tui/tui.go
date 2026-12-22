@@ -257,7 +257,7 @@ func (m *Model) flush() tea.Cmd {
 	return func() tea.Msg {
 		var e1, e2 error
 		if d.kb != nil {
-			e1 = device.ApplyKeyboard(*d.kb, base)
+			*d.kb, e1 = device.ApplyKeyboard(*d.kb, base)
 		}
 		if d.ms != nil {
 			e2 = device.ApplyMouse(*d.ms)
@@ -330,6 +330,9 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		if msg.kb != nil {
 			m.synced = msg.kb
+			if m.kb != nil && m.kb.Pairs == msg.kb.Pairs {
+				m.kb.State = m.kb.KeepLocked(*msg.kb)
+			}
 		}
 		if !m.bad { // eine Warnung bleibt bis zum naechsten Tastendruck stehen
 			m.say(msg.note)
@@ -781,7 +784,7 @@ func (m *Model) keyKeys(s string) {
 			return locked
 		})
 		if len(free) == 0 {
-			m.fail(errors.New("gesperrt: Diese Taste gehört zu einem SOCD-Paar aus ATK HUB"))
+			m.fail(errors.New("gesperrt: Diese Taste gehört zu einem Tastenpaar (SOCD), siehe Extras"))
 			return
 		}
 		keys = free
@@ -956,9 +959,48 @@ func (m *Model) keyMouse(s string) {
 	m.ms.set = st
 }
 
-// Zeilen im Extras-Tab: Win-Sperre, Totzone oben, Totzone unten, Abtastrate.
+// Plaetze der Tasten A und D.
+const keyA, keyD = 2*keyboard.Cols + 1, 2*keyboard.Cols + 3
+
+var socdModes = []struct {
+	mode keyboard.SOCD
+	name string
+}{
+	{keyboard.SOCDOff, "aus"}, {keyboard.SOCDLast, "letzte Taste gewinnt"},
+	{keyboard.SOCDFirst, "A hat Vorrang"}, {keyboard.SOCDSecond, "D hat Vorrang"},
+	{keyboard.SOCDNeutral, "beide heben sich auf"},
+}
+
+func socdNames() []string {
+	var out []string
+	for _, m := range socdModes {
+		out = append(out, m.name)
+	}
+	return out
+}
+
+func (m Model) socdIndex() int {
+	cur := m.kb.SOCD(keyA, keyD)
+	for i, x := range socdModes {
+		if x.mode == cur {
+			return i
+		}
+	}
+	return 0
+}
+
+func (m *Model) setSOCD(i int) error {
+	s, err := m.kb.WithSOCD(keyA, keyD, socdModes[i].mode)
+	if err == nil {
+		m.kb.State = s
+	}
+	return err
+}
+
+// Zeilen im Extras-Tab: Win-Sperre, Totzone oben, Totzone unten, Abtastrate,
+// SOCD.
 func (m *Model) keyExtras(s string) {
-	if m.kb == nil || m.move(s, 4) {
+	if m.kb == nil || m.move(s, 5) {
 		return
 	}
 	d := dir(s)
@@ -973,6 +1015,14 @@ func (m *Model) keyExtras(s string) {
 		dead(&e.DeadTop)
 	case m.row == 2 && d != 0:
 		dead(&e.DeadBottom)
+	case m.row == 4 && d != 0:
+		if err := m.setSOCD(min(max(m.socdIndex()+one(d), 0), len(socdModes)-1)); err != nil {
+			m.fail(err)
+		}
+	case m.row == 4 && (s == "enter" || s == "space"):
+		m.choose("SOCD: A und D zugleich gedrückt", socdNames(), socdModes[m.socdIndex()].name, func(m *Model, v string) error {
+			return m.setSOCD(slices.Index(socdNames(), v))
+		})
 	case m.row == 3 && (d != 0 || s == "enter"):
 		// Bewusst nur ueber die Auswahl: die Tastatur startet dabei neu.
 		var names []string

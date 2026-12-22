@@ -6,6 +6,7 @@
 package main
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -21,7 +22,7 @@ func keepKeyboard(t *testing.T) keyboard.State {
 	t.Cleanup(func() {
 		now, err := device.ReadKeyboard()
 		if err == nil {
-			err = device.ApplyKeyboard(old, now)
+			_, err = device.ApplyKeyboard(old, now)
 		}
 		if err != nil {
 			t.Fatal("ZURÜCKSTELLEN FEHLGESCHLAGEN: ", err)
@@ -43,7 +44,7 @@ func TestTastatur(t *testing.T) {
 		}
 		s := base
 		change(&s)
-		if err := device.ApplyKeyboard(s, base); err != nil {
+		if _, err := device.ApplyKeyboard(s, base); err != nil {
 			t.Errorf("%s: %v", name, err)
 		} else {
 			t.Log(name, "ok")
@@ -60,6 +61,19 @@ func TestTastatur(t *testing.T) {
 	try("Rapid Trigger", func(s *keyboard.State) { s.Rapid[14].Press += 100; s.Rapid[14].On = !s.Rapid[14].On })
 	try("Fn-Ebene", func(s *keyboard.State) { s.Keymap[1][14], _ = keyboard.ParseAction("stumm") })
 	try("Win-Sperre", func(s *keyboard.State) { s.Extra = s.Extra.WithWinLock(!s.Extra.WinLock()) })
+	for _, m := range []keyboard.SOCD{keyboard.SOCDOff, keyboard.SOCDFirst, keyboard.SOCDSecond, keyboard.SOCDNeutral, keyboard.SOCDLast, keyboard.SOCDOff} {
+		try(fmt.Sprint("SOCD ", m), func(s *keyboard.State) { *s, _ = s.WithSOCD(31, 33, m) })
+		s, err := device.ReadKeyboard()
+		if err != nil || s.SOCD(31, 33) != m {
+			t.Error("SOCD nicht übernommen", m, s.SOCD(31, 33), err)
+		}
+		t.Log("   A:", s.Travel[31], s.Rapid[31], " D:", s.Travel[33], s.Rapid[33])
+	}
+	try("A und D ohne SOCD", func(s *keyboard.State) {
+		for _, i := range []int{31, 33} {
+			s.Travel[i], s.Rapid[i] = 600, keyboard.Rapid{On: true, Press: 150, Release: 150}
+		}
+	})
 	try("Totzonen", func(s *keyboard.State) { s.Extra.DeadTop += 20; s.Extra.DeadBottom += 30 })
 }
 
@@ -71,7 +85,7 @@ func TestTastaturRate(t *testing.T) {
 		s.Extra.Rate = 8000
 	}
 	start := time.Now()
-	if err := device.ApplyKeyboard(s, base); err != nil {
+	if _, err := device.ApplyKeyboard(s, base); err != nil {
 		t.Fatal(err)
 	}
 	t.Log("Abtastrate ok, Dauer", time.Since(start).Round(100*time.Millisecond))

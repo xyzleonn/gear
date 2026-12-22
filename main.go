@@ -33,6 +33,7 @@ atk mouse motionsync|ripple|linefix on|off
 atk mouse button 2-6 NAME    ohne Name: Liste
 atk keyboard winlock on|off
 atk keyboard deadzone OBEN UNTEN   in mm, 0 bis 0.5
+atk socd [off|last|a|d|neutral]    A und D zugleich, ohne Angabe: Stand
 atk keyboard rate HZ         1000 bis 8000, Tastatur startet kurz neu
 atk theme [NAME]             Farbthema (ohne Name: Liste)
 atk preset [ID] [+dpi] [+win]      Preset (ohne ID: Liste)
@@ -69,6 +70,8 @@ func run(a []string) error {
 		return nil
 	case a[0] == "light" && len(a) >= 3:
 		return light(a[1], strings.Join(a[2:], " "))
+	case a[0] == "socd" && len(a) <= 2:
+		return socd(arg(1))
 	case a[0] == "keyboard" && len(a) >= 2:
 		return keyboardSet(a[1:])
 	case a[0] == "theme" && len(a) == 1:
@@ -167,7 +170,8 @@ func changeKeyboard(fn func(*keyboard.State) error) error {
 	if err := fn(&s); err != nil {
 		return err
 	}
-	return device.ApplyKeyboard(s, base)
+	_, err = device.ApplyKeyboard(s, base)
+	return err
 }
 
 func keyboardSet(a []string) error {
@@ -188,6 +192,34 @@ func keyboardSet(a []string) error {
 		}
 		return errors.New("erwartet: winlock on|off, deadzone OBEN UNTEN oder rate HZ")
 	})
+}
+
+func socd(v string) error {
+	const keyA, keyD = 2*keyboard.Cols + 1, 2*keyboard.Cols + 3
+	modes := map[string]keyboard.SOCD{"off": keyboard.SOCDOff, "last": keyboard.SOCDLast,
+		"a": keyboard.SOCDFirst, "d": keyboard.SOCDSecond, "neutral": keyboard.SOCDNeutral}
+	want, ok := modes[strings.ToLower(v)]
+	if v != "" && !ok {
+		return fmt.Errorf("%q: off, last, a, d oder neutral erwartet", v)
+	}
+	if v != "" {
+		if err := changeKeyboard(func(s *keyboard.State) (err error) {
+			*s, err = s.WithSOCD(keyA, keyD, want)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	s, err := device.ReadKeyboard()
+	if err != nil {
+		return err
+	}
+	for n, m := range modes {
+		if m == s.SOCD(keyA, keyD) {
+			fmt.Println("SOCD A + D:", n)
+		}
+	}
+	return nil
 }
 
 func applyPreset(a []string) error {
@@ -215,7 +247,7 @@ func applyPreset(a []string) error {
 		if err != nil {
 			return err
 		}
-		_, err = k.Apply(p.Keyboard(base, lim, parts), base)
+		_, _, err = k.Apply(p.Keyboard(base, lim, parts), base)
 		return err
 	})
 	if e1 == nil {

@@ -16,7 +16,7 @@ type dev struct {
 	saved   bool
 	flashes []byte
 	extra   map[byte][]byte
-	pair    []byte // Eintrag 0 ab Byte 7
+	pairs   [pairCount]Pair
 }
 
 func (d *dev) Exchange(out []byte, w time.Duration, match func([]byte) bool) ([]byte, error) {
@@ -49,11 +49,10 @@ func (d *dev) Exchange(out []byte, w time.Duration, match func([]byte) bool) ([]
 		}
 	case p[0] == cmdSetValue && p[2] == subSaveColors:
 		d.saved = true
-	case p[0] == cmdGetValue && p[2] == subPair:
-		copy(r[7:], []byte{0, 0xff, 5, 0xdc, 1, 0, 0xff, 0xff, 0xff, 0xff})
-		if p[6] == 0 && d.pair != nil {
-			copy(r[7:], d.pair)
-		}
+	case p[0] == cmdGetValue && p[2] == subPair && p[5] == pairGet:
+		copy(r[7:], d.pairs[p[6]][:])
+	case p[0] == cmdSetValue && p[2] == subPair && p[5] == pairSet:
+		d.pairs[p[6]] = Pair(p[7:24])
 	case p[0] == cmdGetValue && d.extra[p[2]] != nil:
 		copy(r[3:], d.extra[p[2]])
 	case p[0] == cmdSetValue && (d.extra[p[2]] != nil || p[2] == subRestart):
@@ -66,7 +65,11 @@ func (d *dev) Exchange(out []byte, w time.Duration, match func([]byte) bool) ([]
 	case p[0] == cmdSetValue && (p[2] == subTravel || p[2] == subRapid):
 		t, n := table(p[2])
 		d.flashes = append(d.flashes, p[8])
-		copy(t[int(p[6])*n:(int(p[6])+int(p[7]))*n], p[9:])
+		for i := range int(p[7]) { // gepaarte Tasten nimmt das Geraet nicht an
+			if at := int(p[6]) + i; !locked(d.pairs, at) {
+				copy(t[at*n:(at+1)*n], p[9+i*n:])
+			}
+		}
 	case p[0] == cmdGetKeymap:
 		at := int(p[1])<<8 | int(p[2])
 		copy(r[4:], d.keymap[at:at+int(p[3])])
@@ -81,6 +84,8 @@ func (d *dev) Exchange(out []byte, w time.Duration, match func([]byte) bool) ([]
 	}
 	return r, nil
 }
+
+func locked(p Pairs, i int) bool { _, ok := p.Find(i); return ok }
 
 func newDev() (*dev, *Keyboard) {
 	d := &dev{fake: *newFake(), extra: map[byte][]byte{
@@ -203,13 +208,13 @@ func TestExtraRoundTrip(t *testing.T) {
 // Bytes einer echten RS6 Plus mit SOCD auf A und D.
 func TestPairedKeysAreNotWritten(t *testing.T) {
 	d, k := newDev()
-	d.pair = []byte{2, 0, 5, 0xe6, 0, 1, 2, 1, 2, 3}
+	d.pairs[0] = Pair{2, 0, 5, 0xe6, 0, 1, 2, 1, 2, 3}
 	base, err := k.State()
 	if err != nil {
 		t.Fatal(err)
 	}
 	p, ok := base.Pairs.Find(33)
-	if !ok || p.A != 31 || p.B != 33 || p.Name() != "SOCD" {
+	if !ok || p.A() != 31 || p.B() != 33 || p.Name() != "SOCD" {
 		t.Fatal(p, ok)
 	}
 	if _, ok := base.Pairs.Find(32); ok {
@@ -217,11 +222,51 @@ func TestPairedKeysAreNotWritten(t *testing.T) {
 	}
 	s := base
 	s.Travel[31], s.Travel[32] = 2000, 2000
-	if _, err := k.Apply(s, base); err != nil {
+	now, _, err := k.Apply(s, base)
+	if err != nil || now.Travel[31] != base.Travel[31] {
 		t.Fatal(err)
 	}
 	if got, _ := k.Travel(); got[31] != base.Travel[31] || got[32] != 2000 {
 		t.Fatal(got[31], got[32])
+	}
+}
+
+func TestSOCDSwitch(t *testing.T) {
+	d, k := newDev()
+	d.pairs[0] = Pair{2, 0, 5, 0xe6, 0, 1, 2, 1, 2, 3}
+	d.pairs[4] = Pair{1, 4, 5, 0xe6, 0, 1, 1, 2, 2, 2} // Rappy Snappy auf W und S
+	before := d.pairs
+	base, _ := k.State()
+	if base.SOCD(31, 33) != SOCDLast {
+		t.Fatal(base.SOCD(31, 33))
+	}
+	off, _ := base.WithSOCD(31, 33, SOCDOff)
+	off.Travel[31] = 600 // nach dem Abschalten frei
+	now, _, err := k.Apply(off, base)
+	if err != nil || d.pairs[0].Used() || d.pairs[4] != before[4] || now.Travel[31] != 600 {
+		t.Fatal(err, d.pairs[0], now.Travel[31])
+	}
+	if _, err := now.WithSOCD(17, 33, SOCDLast); err == nil {
+		t.Fatal("Taste W doppelt gepaart")
+	}
+	if _, _, err := k.Apply(base, now); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := k.State(); got != base || d.pairs != before {
+		t.Fatal("nicht vollständig zurückgestellt", got.Travel[31], base.Travel[31])
+	}
+	// Vorrang stimmt auch, wenn das Paar andersherum gespeichert ist.
+	rev := base
+	rev.Pairs[0] = NewPair(SOCDLast, 33, 31, 1500, true)
+	rev, _ = rev.WithSOCD(31, 33, SOCDFirst)
+	if rev.Pairs[0][0] != byte(SOCDSecond) || rev.SOCD(31, 33) != SOCDFirst {
+		t.Fatal(rev.Pairs[0])
+	}
+	fresh := State{}
+	fresh.Travel[31] = 900
+	fresh, err = fresh.WithSOCD(31, 33, SOCDNeutral)
+	if err != nil || fresh.Pairs[0] != (Pair{5, 0, 3, 0x84, 0, 0, 2, 1, 2, 3}) {
+		t.Fatal(fresh.Pairs[0], err)
 	}
 }
 

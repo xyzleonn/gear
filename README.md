@@ -14,7 +14,9 @@ Bereiche: Licht, Tasten (auch Fn-Ebene), Maus, Extras (Win-Sperre, Totzonen, Abt
     atk theme Vaporwave
 
 Presets lassen DPI und Win-Sperre in Ruhe, außer mit `+dpi` und `+win`.
-Tasten in einem SOCD-Paar (in ATK HUB angelegt) sperrt die Tastatur; das Tool zeigt sie an und lässt sie aus.
+SOCD für A und D: Bereich Extras oder `atk socd off|last|a|d|neutral`. Solange es an ist, sperrt die Tastatur
+Auslösepunkt und Rapid Trigger beider Tasten; Presets lassen sie dann aus.
+Vor CS2: `atk socd off && atk preset fps`, danach `atk socd last`.
 
 Profile und Sicherungen liegen in `~/.config/atk`.
 
