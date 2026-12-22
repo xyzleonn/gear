@@ -34,6 +34,7 @@ type fakeMouse struct {
 	stale  bool // erste Antwort ist die des vorigen Befehls
 	ignore bool // nimmt Schreiben nicht an
 	writes int
+	lose   int // so viele Lesebefehle gehen verloren
 }
 
 func (f *fakeMouse) Close() error { return nil }
@@ -44,6 +45,10 @@ func (f *fakeMouse) SetFeature(b []byte) error {
 	d := slices.Clone(b)
 	for i := range d[1:] {
 		d[i+1] ^= 0xff
+	}
+	if f.lose > 0 && d[1] != cmdWrite {
+		f.lose--
+		return nil
 	}
 	switch d[1] {
 	case cmdStatus:
@@ -65,6 +70,9 @@ func (f *fakeMouse) SetFeature(b []byte) error {
 	return nil
 }
 func (f *fakeMouse) GetFeature(b []byte) error {
+	if f.reply == nil {
+		return nil
+	}
 	d := slices.Clone(f.reply)
 	if f.stale {
 		f.stale = false
@@ -108,6 +116,20 @@ func TestMouse(t *testing.T) {
 	}
 	if _, err := m.WithDPI(0, 42050); err == nil {
 		t.Error("DPI zu hoch")
+	}
+}
+
+func TestMouseLostReplies(t *testing.T) {
+	f := &fakeMouse{pid: 0xb0, mem: Config(raw(t, l7Config)), lose: 2}
+	p := mousePort{f, time.Second}
+	m, err := p.read(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, _ := m.WithRate(8000)
+	f.lose = 3
+	if err := p.write(n.Set, m.Set); err != nil || f.mem != n.Set {
+		t.Error(err)
 	}
 }
 

@@ -166,7 +166,8 @@ func (m mousePort) query(id, cmd byte, ok func([]byte) bool) ([]byte, error) {
 		return nil, err
 	}
 	var last []byte
-	for end := time.Now().Add(m.wait); time.Now().Before(end); {
+	sent := time.Now()
+	for end := sent.Add(m.wait); time.Now().Before(end); {
 		time.Sleep(25 * time.Millisecond)
 		in := make([]byte, len(out))
 		in[0] = id
@@ -177,6 +178,13 @@ func (m mousePort) query(id, cmd byte, ok func([]byte) bool) ([]byte, error) {
 			in[i+1] ^= 0xff
 		}
 		if in[1] != cmd || !ok(in[2:]) {
+			// Ueber Funk geht manches verloren: noch einmal fragen.
+			if time.Since(sent) > min(m.wait/8, 300*time.Millisecond) {
+				if err := m.port.SetFeature(out); err != nil {
+					return nil, err
+				}
+				sent = time.Now()
+			}
 			continue
 		}
 		if bytes.Equal(in, last) {
@@ -249,7 +257,11 @@ func (m mousePort) write(want, base Config) error {
 	return errors.New("die Maus hat die Änderung nicht bestätigt")
 }
 
-func openMouse(path string) (mousePort, error) {
+func openMouse(path string, wired bool) (mousePort, error) {
 	p, err := hidraw.Open(path)
-	return mousePort{p, 2500 * time.Millisecond}, err
+	wait := 2500 * time.Millisecond
+	if !wired { // Funk verliert ab und zu mehrere Antworten am Stueck
+		wait *= 2
+	}
+	return mousePort{p, wait}, err
 }

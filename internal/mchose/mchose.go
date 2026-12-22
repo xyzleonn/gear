@@ -63,7 +63,7 @@ func Read() (State, error) {
 			if s.N == len(s.Mice) {
 				break
 			}
-			p, err := openMouse(path)
+			p, err := openMouse(path, id.wired)
 			if err == nil {
 				var m Mouse
 				m, err = p.read(id.wired)
@@ -97,7 +97,7 @@ func Apply(want, base State) error {
 		if want.Mice[i].Set == base.Mice[i].Set {
 			continue
 		}
-		p, err := openMouse(want.Mice[i].Path)
+		p, err := openMouse(want.Mice[i].Path, want.Mice[i].Wired)
 		if err == nil {
 			err = p.write(want.Mice[i].Set, base.Mice[i].Set)
 			_ = p.port.Close()
