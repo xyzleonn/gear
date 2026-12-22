@@ -4,3 +4,16 @@ KERNEL=="hidraw*", ATTRS{modalias}=="usb:v373Bp120F*in01", TAG+="uaccess"
 KERNEL=="hidraw*", ATTRS{modalias}=="usb:v373Bp101B*in01", TAG+="uaccess"
 # Lichtcontroller auf ASUS-Mainboards
 KERNEL=="hidraw*", ATTRS{modalias}=="usb:v0B05p1939*in02", TAG+="uaccess"
+# MCHOSE: Ace 68 GT, A7 V2 Ultra, L7 Pro. Auch hier nur die Schnittstelle zum Einstellen.
+KERNEL=="hidraw*", ATTRS{modalias}=="usb:v3837p3007*in01", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{modalias}=="usb:v3837p4019*in02", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{modalias}=="usb:v5253p00B0*in02", TAG+="uaccess"
+# Funk-Empfaenger der Maeuse
+KERNEL=="hidraw*", ATTRS{modalias}=="usb:v3837p100B*in02", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{modalias}=="usb:v3837p1020*in02", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{modalias}=="usb:v3837p1021*in02", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{modalias}=="usb:v5253p100B*in02", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{modalias}=="usb:v5253p1020*in02", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{modalias}=="usb:v5253p1021*in02", TAG+="uaccess"
+# An USB 3 gibt die Ace 68 GT 2000 mA an (gemeint sind 500), Linux laesst sie dann aus.
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="3837", ATTR{idProduct}=="3007", ATTR{speed}=="5000|10000", ATTR{bConfigurationValue}="1"

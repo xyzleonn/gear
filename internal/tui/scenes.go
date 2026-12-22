@@ -247,7 +247,7 @@ func (s screen) viewOverview() (string, string) {
 	out := []string{}
 	for _, e := range s.entries() {
 		switch e.tab {
-		case tabTrigger, tabMouse, tabBoard, tabPods:
+		case tabTrigger, tabMouse, tabMchose, tabBoard, tabPods:
 			out = append(out, line(e.name, e.state(s)))
 		case tabDrives:
 			out = append(out, line(e.name, e.state(s)))

@@ -1,0 +1,257 @@
+package mchose
+
+import (
+	"encoding/hex"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"gear/internal/hidraw"
+	"gear/internal/keyboard"
+)
+
+func raw(t *testing.T, s string) []byte {
+	t.Helper()
+	b, err := hex.DecodeString(strings.ReplaceAll(s, " ", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// Am Geraet gelesen.
+const (
+	a7Config  = "00 30 20 00 20 03 20 03 e8 03 80 0c 00 19 10 a4 01 01 01 03 00 00 00 00 10 00 00 00 20 00 00 00 30 00 00 00 40 00 00 00 50 00 00 00 00 00 00 00 00 fc 80 20 03 20 03 e8 03 80 0c 00 19 10 a4"
+	l7Config  = "00 31 21 01 90 01 b0 04 40 06 80 0c 00 19 90 65 06 01 02 05 00 00 00 00 10 00 00 00 20 00 00 00 30 00 00 00 40 00 00 00 50 00 00 00 00 00 00 00 00 fd 80 90 01 b0 04 40 06 80 0c 00 19 90 65"
+	aceConfig = "5000aabb01000006036400000000f2e3ff0064ff050100000464000001ffffff64000032000f0001ffb28a101010101010101010101010101010101010101010"
+)
+
+type fakeMouse struct {
+	pid    uint16
+	mem    Config
+	reply  []byte
+	stale  bool // erste Antwort ist die des vorigen Befehls
+	ignore bool // nimmt Schreiben nicht an
+	writes int
+}
+
+func (f *fakeMouse) Close() error { return nil }
+func (f *fakeMouse) SetFeature(b []byte) error {
+	if len(b) != map[byte]int{short: 21, long: 65}[b[0]] {
+		panic("Laenge")
+	}
+	d := slices.Clone(b)
+	for i := range d[1:] {
+		d[i+1] ^= 0xff
+	}
+	switch d[1] {
+	case cmdStatus:
+		copy(d[2:], []byte{0x37, 0x38, byte(f.pid), byte(f.pid >> 8), 5, 0x2c, 2, 4, 0, 93, 1})
+	case cmdVersion:
+		copy(d[2:], "\x085.44.2.4")
+	case cmdRead:
+		copy(d[2:], f.mem[:])
+	case cmdWrite:
+		f.writes++
+		if !f.ignore {
+			f.mem = Config(d[2:])
+		}
+	default:
+		panic("unerwarteter Befehl")
+	}
+	f.stale = true
+	f.reply = d
+	return nil
+}
+func (f *fakeMouse) GetFeature(b []byte) error {
+	d := slices.Clone(f.reply)
+	if f.stale {
+		f.stale = false
+		d[1] = 0x42
+	}
+	copy(b[1:], d[1:])
+	for i := range b[1:] {
+		b[i+1] ^= 0xff
+	}
+	return nil
+}
+
+func TestMouse(t *testing.T) {
+	f := &fakeMouse{pid: 0x4019, mem: Config(raw(t, a7Config))}
+	p := mousePort{f, 300 * time.Millisecond}
+	m, err := p.read(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Name != "A7 V2 Ultra" || m.Version != "5.44.2.4" || m.Battery != 93 || !m.Charging || m.Rate() != 2000 || m.Set.DPI(m.Active()) != 800 {
+		t.Fatalf("%+v", m)
+	}
+	n, err := m.WithDPI(0, 1610)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err = n.WithRate(1000); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.write(n.Set, m.Set); err != nil {
+		t.Fatal(err)
+	}
+	want := m.Set
+	want[atWired] = 0x20
+	want[atX], want[atX+1], want[atY], want[atY+1] = 0x40, 6, 0x40, 6
+	if f.mem != want {
+		t.Errorf("% x\n% x", f.mem, want)
+	}
+	if _, err := m.WithActive(1); err == nil {
+		t.Error("Stufe 2 von 1 angenommen")
+	}
+	if _, err := m.WithDPI(0, 42050); err == nil {
+		t.Error("DPI zu hoch")
+	}
+}
+
+func TestMouseL7(t *testing.T) {
+	m := Mouse{Wired: true, MaxDPI: 26000, Set: Config(raw(t, l7Config))}
+	if m.Set.Stages() != 6 || m.Active() != 1 || m.Set.DPI(1) != 1200 || m.Set.DPI(5) != 26000 || m.Rate() != 2000 {
+		t.Errorf("%+v", m)
+	}
+	m.Wired = false
+	if m.Rate() != 1000 {
+		t.Errorf("Funk: %d", m.Rate())
+	}
+}
+
+func TestMouseRefusals(t *testing.T) {
+	c := Config(raw(t, a7Config))
+	f := &fakeMouse{pid: 0x4019, mem: c}
+	p := mousePort{f, 150 * time.Millisecond}
+	if err := p.write(Config{}, c); err == nil || f.writes != 0 {
+		t.Error("leeren Block geschrieben")
+	}
+	n := c
+	n[atWired] = 0x20
+	f.mem[0] = 1 // Profil inzwischen gewechselt
+	if err := p.write(n, c); err == nil || f.writes != 0 {
+		t.Error("in fremdes Profil geschrieben")
+	}
+	f.mem, f.ignore = c, true
+	if err := p.write(n, c); err == nil {
+		t.Error("nicht bestaetigte Aenderung als Erfolg gemeldet")
+	}
+	f.pid = 0x1234
+	if _, err := p.read(true); err == nil {
+		t.Error("unbekanntes Modell angenommen")
+	}
+	f.pid = 0
+	if _, err := p.read(false); err != ErrAsleep {
+		t.Errorf("schlafende Maus: %v", err)
+	}
+}
+
+type fakeBoard struct {
+	mem     map[byte][]byte
+	profile byte
+	writes  []byte
+}
+
+func (f *fakeBoard) Close() error { return nil }
+func (f *fakeBoard) Exchange(out []byte, _ time.Duration, match func([]byte) bool) ([]byte, error) {
+	if len(out) != 65 || out[0] != 0 || out[1] != 0x55 {
+		panic("Rahmen")
+	}
+	r := slices.Clone(out[1:])
+	var sum byte
+	for _, x := range r[4:] {
+		sum += x
+	}
+	if sum != r[3] {
+		panic("Pruefsumme")
+	}
+	r[0] = 0xaa
+	off, n := int(r[5])|int(r[6])<<8, int(r[4])
+	switch cmd := r[1]; cmd {
+	case cmdProfile:
+		copy(r[8:], []byte{f.profile, 3})
+	case cmdSettings, cmdKeys:
+		copy(r[8:8+n], f.mem[cmd][off:])
+	case cmdSettings + 1, cmdKeys + 1:
+		f.writes = append(f.writes, cmd)
+		if n != 56 {
+			panic("Schreiben immer 56 Byte")
+		}
+		copy(f.mem[cmd-1][off:off+n], r[8:])
+	default:
+		panic("unerwarteter Befehl")
+	}
+	if !match(r) {
+		return nil, hidraw.ErrTimeout
+	}
+	return r, nil
+}
+
+func ace(t *testing.T) *fakeBoard {
+	f := &fakeBoard{mem: map[byte][]byte{cmdSettings: make([]byte, 192), cmdKeys: make([]byte, 3072)}, profile: 1}
+	copy(f.mem[cmdSettings][64:], raw(t, aceConfig))
+	for i := range slots {
+		k := "a00095001d1e1d1e"
+		if slices.Contains(Keys, i) {
+			k = "a00195001d1e1d1e"
+		}
+		if i == 14 {
+			k = "a1029514091e091e" // Genauigkeit 0,001 mm
+		}
+		copy(f.mem[cmdKeys][1024+8*i:], raw(t, k))
+	}
+	return f
+}
+
+func TestBoard(t *testing.T) {
+	f := ace(t)
+	p := boardPort{f}
+	b, err := p.read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.EffectName() != "Dauerhaft" || b.Color().String() != "#f2e3ff" || b.Brightness() != 100 || b.Rate() != 8000 || b.Speed() != 4 {
+		t.Errorf("%s %s %d %d", b.EffectName(), b.Color(), b.Brightness(), b.Rate())
+	}
+	if len(Keys) != 68 || b.Point(22) != 150 || b.Rapid(22) != 30 || b.Rapid(14) != 1 || !b.RapidOn(14) || b.RapidOn(9) {
+		t.Errorf("%d Tasten, %d, %v, %v", len(Keys), b.Point(22), b.Rapid(22), b.Rapid(14))
+	}
+	other := slices.Clone(f.mem[cmdKeys][:1024])
+	n := b.WithColor(keyboard.RGB{1, 2, 3}).WithBrightness(40)
+	n, _ = n.WithPoint(Keys, 300)
+	n, _ = n.WithRapid(WASD, 10)
+	n = n.WithRapidOn([]int{0, 14}, false)
+	if err := p.write(n, b); err != nil {
+		t.Fatal(err)
+	}
+	g, _ := p.read()
+	if g != n || g.Point(77) != 300 || g.Point(9) != 150 || g.Rapid(14) != 10 || g.Rapid(0) != 30 || g.RapidOn(0) {
+		t.Error("falsch geschrieben")
+	}
+	if k := g.key(22); k[5] != 0x1e || k[7] != 0x1e { // Totzone bleibt
+		t.Errorf("% x", k)
+	}
+	if !slices.Equal(other, f.mem[cmdKeys][:1024]) {
+		t.Error("anderer Speicherplatz veraendert")
+	}
+	f.writes = nil
+	if err := p.write(g, g); err != nil || len(f.writes) != 0 {
+		t.Error("ohne Aenderung geschrieben")
+	}
+	if err := p.write(g.WithBrightness(41), g); err != nil || len(f.writes) != 1 {
+		t.Errorf("%d Schreibvorgaenge fuer die Helligkeit: %v", len(f.writes), err)
+	}
+	f.profile = 0
+	if err := p.write(g.WithBrightness(1), g); err == nil {
+		t.Error("in fremden Speicherplatz geschrieben")
+	}
+	if _, err := b.WithPoint(Keys, 331); err == nil {
+		t.Error("Auslösepunkt zu tief")
+	}
+	if _, err := b.WithRate(16000); err == nil {
+		t.Error("16 kHz angenommen")
+	}
+}

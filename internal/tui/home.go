@@ -62,6 +62,7 @@ var entries = []entry{
 		}
 		return s.present(fmt.Sprintf("%s, Akku %d %%", s.mouseName(), s.ms.info.Battery))
 	}},
+	{"MCHOSE", "Ace 68 GT, A7 V2 Ultra, L7 Pro", tabMchose, screen.mchoseShort},
 	{"PC-Licht", "Lüfter und Streifen am Mainboard", tabBoard, func(s screen) string {
 		return s.present(aura.EffectByID(s.board.Effect).Name)
 	}},
@@ -95,12 +96,11 @@ var entries = []entry{
 	}},
 }
 
-// entries: Licht am Mainboard steht nur da, wenn es das gibt.
+// entries: Mainboard und MCHOSE stehen nur da, wenn es sie gibt.
 func (m Model) entries() []entry {
-	if m.board != nil {
-		return entries
-	}
-	return slices.DeleteFunc(slices.Clone(entries), func(e entry) bool { return e.tab == tabBoard })
+	return slices.DeleteFunc(slices.Clone(entries), func(e entry) bool {
+		return e.tab == tabBoard && m.board == nil || e.tab == tabMchose && m.mc.Empty() && m.mcerr == nil
+	})
 }
 
 func (s screen) present(text string) string { return good.Render("● ") + plain.Render(text) }
@@ -135,7 +135,7 @@ func (m Model) keyHome(s string) Model {
 func (s screen) viewHome() (string, string) {
 	var out []string
 	mid := func(l string) { out = append(out, strings.Repeat(" ", max((s.W-ansi.StringWidth(l))/2, 0))+l) }
-	roomy := s.H >= 32
+	roomy := s.H >= 9+2*len(s.entries())
 	if roomy {
 		out = append(out, "")
 	}
@@ -143,7 +143,9 @@ func (s screen) viewHome() (string, string) {
 	for i, l := range logo {
 		mid(lipgloss.NewStyle().Foreground(lipgloss.Color(scale(s.accent, 1-0.09*float64(i)).String())).Render(l))
 	}
-	mid(dim.Render("deine Geräte an einem Ort"))
+	if len(logo)+2+len(s.entries()) <= s.H {
+		mid(dim.Render("deine Geräte an einem Ort"))
+	}
 	out = append(out, "")
 	const w = 76
 	for i, e := range s.entries() {

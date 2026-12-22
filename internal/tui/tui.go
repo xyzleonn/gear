@@ -15,6 +15,7 @@ import (
 	"gear/internal/device"
 	"gear/internal/drives"
 	"gear/internal/keyboard"
+	"gear/internal/mchose"
 	"gear/internal/mouse"
 	"gear/internal/pods"
 	"gear/internal/preset"
@@ -35,6 +36,7 @@ const (
 	tabPods
 	tabScenes
 	tabOverview
+	tabMchose
 )
 
 var tabs = []string{"LICHT", "AUSLÖSUNG", "BELEGUNG", "MAUS", "EXTRAS", "PRESETS", "PROFILE", "BOARD"}
@@ -61,6 +63,7 @@ type loadedMsg struct {
 	kb         *kbState
 	ms         *msState
 	kerr, merr error
+	mc         mchoseMsg
 }
 type mouseMsg struct {
 	ms  *msState
@@ -77,6 +80,7 @@ type doneMsg struct {
 	kb *keyboard.State
 	ms *mouse.Settings
 	bd *aura.Light
+	mc *mchose.State
 }
 
 // snapshot ist der Stand vor einer Aenderung.
@@ -84,6 +88,7 @@ type snapshot struct {
 	kb    *keyboard.State
 	ms    *mouse.Settings
 	bd    *aura.Light
+	mc    mchose.State
 	group string
 	at    time.Time
 }
@@ -114,11 +119,16 @@ type Model struct {
 	scenes     scene.File
 	scerr      error
 	sys        systemMsg
+	mc         mchose.State
+	mcSynced   mchose.State
+	mcPaths    string
+	mcerr      error
+	mcWASD     bool // MCHOSE: Ausloesung nur fuer WASD
 	profiles   []string
 
 	synced           *keyboard.State // zuletzt am Geraet bestaetigt
 	dirtyKb, dirtyMs bool
-	dirtyBd          bool
+	dirtyBd, dirtyMc bool
 	undo             []snapshot
 	seq              int
 	busy             bool
@@ -178,6 +188,7 @@ func load() tea.Msg {
 	}
 	ms := loadMouse()
 	r.ms, r.merr = ms.ms, ms.err
+	r.mc = loadMchose()
 	return r
 }
 
@@ -224,6 +235,7 @@ func (m *Model) snap() snapshot {
 		x := *m.board
 		s.bd = &x
 	}
+	s.mc = m.mc
 	return s
 }
 
@@ -235,7 +247,8 @@ func (m *Model) change(group string, fn func()) tea.Cmd {
 	kb := old.kb != nil && m.kb != nil && *old.kb != m.kb.State
 	ms := old.ms != nil && m.ms != nil && *old.ms != m.ms.set
 	bd := old.bd != nil && m.board != nil && *old.bd != *m.board
-	if !kb && !ms && !bd {
+	mc := old.mc != m.mc
+	if !kb && !ms && !bd && !mc {
 		return nil
 	}
 	if group != "" {
@@ -248,7 +261,7 @@ func (m *Model) change(group string, fn func()) tea.Cmd {
 		}
 	}
 	m.dirtyKb, m.dirtyMs = m.dirtyKb || kb, m.dirtyMs || ms
-	m.dirtyBd = m.dirtyBd || bd
+	m.dirtyBd, m.dirtyMc = m.dirtyBd || bd, m.dirtyMc || mc
 	m.seq++
 	n := m.seq
 	if !m.bad {
@@ -278,11 +291,12 @@ func (m *Model) undoLast() {
 	if s.bd != nil && m.board != nil {
 		*m.board = *s.bd
 	}
+	m.mc = s.mc
 	m.theme = -1
 }
 
 func (m *Model) flush() tea.Cmd {
-	if m.busy || !m.dirtyKb && !m.dirtyMs && !m.dirtyBd {
+	if m.busy || !m.dirtyKb && !m.dirtyMs && !m.dirtyBd && !m.dirtyMc {
 		return nil
 	}
 	var d doneMsg
@@ -300,9 +314,14 @@ func (m *Model) flush() tea.Cmd {
 		l := *m.board
 		d.bd = &l
 	}
-	m.dirtyKb, m.dirtyMs, m.dirtyBd, m.busy = false, false, false, true
+	mcBase := m.mcSynced
+	if m.dirtyMc {
+		s := m.mc
+		d.mc = &s
+	}
+	m.dirtyKb, m.dirtyMs, m.dirtyBd, m.dirtyMc, m.busy = false, false, false, false, true
 	return func() tea.Msg {
-		var e1, e2, e3 error
+		var e1, e2, e3, e4 error
 		if d.kb != nil {
 			*d.kb, e1 = device.ApplyKeyboard(*d.kb, base)
 		}
@@ -312,7 +331,10 @@ func (m *Model) flush() tea.Cmd {
 		if d.bd != nil {
 			e3 = device.ApplyBoard(*d.bd)
 		}
-		d.err = errors.Join(e1, e2, e3)
+		if d.mc != nil {
+			e4 = mchose.Apply(*d.mc, mcBase)
+		}
+		d.err = errors.Join(e1, e2, e3, e4)
 		return d
 	}
 }
@@ -344,7 +366,8 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 	case loadedMsg:
 		m.kb, m.ms, m.kerr, m.merr = msg.kb, msg.ms, msg.kerr, msg.merr
 		m.board = msg.board
-		m.synced, m.dirtyKb, m.dirtyMs, m.dirtyBd = nil, false, false, false
+		m.synced, m.dirtyKb, m.dirtyMs, m.dirtyBd, m.dirtyMc = nil, false, false, false, false
+		m.gotMchose(msg.mc)
 		if m.board == nil && m.tab == tabBoard {
 			m.open(tabLight)
 		}
@@ -365,15 +388,21 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		return m, m.retry()
 	case drivesTick:
 		if m.home || m.tab == tabDrives {
-			return m, tea.Batch(listDrives, listPods, watchDrives())
+			return m, tea.Batch(listDrives, listPods, m.watchMchose(), watchDrives())
 		}
 		switch m.tab {
 		case tabPods, tabScenes:
 			return m, tea.Batch(listPods, watchDrives())
+		case tabMchose:
+			return m, tea.Batch(m.watchMchose(), watchDrives())
 		case tabOverview:
-			return m, tea.Batch(listDrives, listPods, readSystem, watchDrives())
+			return m, tea.Batch(listDrives, listPods, readSystem, m.watchMchose(), watchDrives())
 		}
 		return m, watchDrives()
+	case mchoseMsg:
+		if !m.busy && !m.dirtyMc {
+			m.gotMchose(msg)
+		}
 	case systemMsg:
 		m.sys = msg
 	case podsMsg:
@@ -408,6 +437,9 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 			m.fail(msg.err)
 			m.busy, m.quitting = true, false
 			return m, tea.Batch(m.reload(), listDrives)
+		}
+		if msg.mc != nil {
+			m.mcSynced = *msg.mc
 		}
 		if msg.kb != nil {
 			m.synced = msg.kb
@@ -535,7 +567,7 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		c := m.change("", m.undoLast)
 		return m, c
 	case "f5":
-		if !m.busy && !m.dirtyKb && !m.dirtyMs && !m.dirtyBd {
+		if !m.busy && !m.dirtyKb && !m.dirtyMs && !m.dirtyBd && !m.dirtyMc {
 			m.busy = true
 			m.say(reading)
 			return m, m.reload()
@@ -602,6 +634,8 @@ func (m *Model) tabKey(s string) tea.Cmd {
 		return m.keyScenes(s)
 	case tabOverview:
 		return m.keyOverview(s)
+	case tabMchose:
+		m.keyMchose(s)
 	}
 	return nil
 }
@@ -676,6 +710,8 @@ func (m Model) click(msg tea.MouseClickMsg) (Model, tea.Cmd) {
 		c := m.change("balken", func() {
 			if m.tab == tabBoard {
 				m.board.Brightness = byte(at*100 + 0.5)
+			} else if m.tab == tabMchose {
+				m.mc.Board = m.mc.Board.WithBrightness(int(at*100 + 0.5))
 			} else if m.tab == tabLight && n == 2 {
 				m.kb.Light = m.kb.Light.WithBrightness(byte(at*100 + 0.5))
 			} else if m.tab == tabLight {

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unsafe"
 )
 
 // ErrTimeout: das Geraet hat nicht rechtzeitig passend geantwortet.
@@ -22,10 +23,28 @@ func Find(vendor, product uint16, marker []byte) (string, error) {
 }
 
 func findIn(root string, vendor, product uint16, marker []byte) (string, error) {
+	all, err := allIn(root, vendor, product, marker)
+	if err != nil {
+		return "", err
+	}
+	if len(all) == 0 {
+		return "", fmt.Errorf("Gerät %04x:%04x nicht gefunden", vendor, product)
+	}
+	return all[0], nil
+}
+
+// All liefert jedes passende Geraet, etwa zwei gleiche Empfaenger.
+func All(vendor, product uint16, marker []byte) []string {
+	all, _ := allIn("/sys/class/hidraw", vendor, product, marker)
+	return all
+}
+
+func allIn(root string, vendor, product uint16, marker []byte) ([]string, error) {
+	var out []string
 	want := fmt.Sprintf(":%08X:%08X", vendor, product)
 	dirs, err := filepath.Glob(filepath.Join(root, "hidraw*"))
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	for _, d := range dirs {
 		ue, err := os.ReadFile(filepath.Join(d, "device", "uevent"))
@@ -34,10 +53,10 @@ func findIn(root string, vendor, product uint16, marker []byte) (string, error) 
 		}
 		desc, err := os.ReadFile(filepath.Join(d, "device", "report_descriptor"))
 		if err == nil && bytes.Contains(desc, marker) {
-			return "/dev/" + filepath.Base(d), nil
+			out = append(out, "/dev/"+filepath.Base(d))
 		}
 	}
-	return "", fmt.Errorf("Gerät %04x:%04x nicht gefunden", vendor, product)
+	return out, nil
 }
 
 // Port ist ein geoeffnetes Geraet.
@@ -86,4 +105,27 @@ func (p *Port) Exchange(out []byte, wait time.Duration, match func([]byte) bool)
 			return bytes.Clone(buf[:n]), nil
 		}
 	}
+}
+
+// SetFeature und GetFeature uebertragen Feature-Reports. Erstes Byte: Report-ID.
+func (p *Port) SetFeature(b []byte) error { return p.feature(0x06, b) }
+func (p *Port) GetFeature(b []byte) error { return p.feature(0x07, b) }
+
+func (p *Port) feature(nr uintptr, b []byte) error {
+	c, err := p.f.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var no syscall.Errno
+	// _IOC(READ|WRITE, 'H', nr, len)
+	req := 3<<30 | uintptr(len(b))<<16 | 'H'<<8 | nr
+	if err := c.Control(func(fd uintptr) {
+		_, _, no = syscall.Syscall(syscall.SYS_IOCTL, fd, req, uintptr(unsafe.Pointer(&b[0])))
+	}); err != nil {
+		return err
+	}
+	if no != 0 {
+		return fmt.Errorf("Feature-Report: %w", no)
+	}
+	return nil
 }

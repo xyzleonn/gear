@@ -41,6 +41,12 @@ gear accent                  PC-Licht an die Akzentfarbe, wenn das eingeschaltet
 gear pods                    AirPods: Akku und Modus
 gear pods connect|disconnect [NAME]
 gear pods mode off|anc|transparency|adaptive
+gear mchose                  Ace 68 GT, A7 V2 Ultra, L7 Pro: Stand
+gear mchose light color HEX | brightness 0-100 | effect NAME
+gear mchose point MM [wasd]  Auslösepunkt, 0.10 bis 3.30
+gear mchose rapid MM|on|off [wasd]   Rapid Trigger, 0.02 bis 3.30
+gear mchose rate HZ          Tastatur, 1000 bis 8000
+gear mchose a7|l7 dpi WERT | stage NR | rate HZ
 gear drives                  USB-Sticks und Speicherkarten
 gear drives mount|eject NAME   Name, Label oder z. B. sdb1
 gear mouse dpi WERT [STUFE]  ohne Stufe: die aktive
@@ -100,6 +106,8 @@ func run(a []string) error {
 		return accent()
 	case a[0] == "pods":
 		return podsCmd(a[1:])
+	case a[0] == "mchose":
+		return mchoseCmd(a[1:])
 	case a[0] == "drives":
 		return drivesCmd(a[1:])
 	case a[0] == "board":
@@ -739,7 +747,8 @@ func status() error {
 		printMouse(s)
 		return nil
 	})
-	return errors.Join(e1, e2)
+	e3 := mchoseStatus()
+	return errors.Join(e1, e2, e3)
 }
 
 func backup(path string) error {
