@@ -39,7 +39,7 @@ var entries = []entry{
 		}
 		return s.present(keyboard.EffectByID(s.kb.Light.Effect()).Name)
 	}},
-	{"Tastatur", "Auslösepunkt, Rapid Trigger, Belegung", tabTrigger, func(s screen) string {
+	{"Tastatur", "Auslösepunkt, Rapid Trigger, Tasten", tabTrigger, func(s screen) string {
 		if s.kb == nil {
 			return s.absent(s.kerr)
 		}
