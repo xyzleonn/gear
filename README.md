@@ -1,0 +1,14 @@
+# atk
+
+Terminal-Tool für die ATK RS6 Plus (`373b:120f`) und die ATK Fierce X am 8K-Dongle (`373b:101b`).
+
+    go build -o ~/.local/bin/atk .
+    sudo install -m 644 udev/70-atk.rules /etc/udev/rules.d/   # einmalig
+
+`atk` öffnet die Oberfläche, `atk help` zeigt die Kurzbefehle.
+Profile und Sicherungen liegen in `~/.config/atk`.
+
+Tests ohne Geräte: `go test ./...`
+Tests am Gerät, stellen danach alles zurück: `go test -tags hardware -v .`
+
+Firmware-Update, Bootloader und Werksreset sind absichtlich nicht enthalten.

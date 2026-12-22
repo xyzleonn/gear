@@ -1,0 +1,4 @@
+# Zugriff nur auf die Konfigurations-Schnittstelle (Interface 01), nicht auf
+# die Schnittstelle, ueber die Tastendruecke laufen.
+KERNEL=="hidraw*", ATTRS{modalias}=="usb:v373Bp120F*in01", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{modalias}=="usb:v373Bp101B*in01", TAG+="uaccess"
