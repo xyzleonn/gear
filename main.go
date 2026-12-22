@@ -389,7 +389,7 @@ func setPodMode(d pods.Device, want pods.Mode) error {
 		return err
 	}
 	if _, err := s.Ask(4*time.Second, func(st pods.State) bool { return st.Mode == want }); err != nil {
-		return fmt.Errorf("Modus nicht bestätigt: %w", err)
+		return fmt.Errorf("Modus nicht bestätigt, sind sie im Ohr? (%w)", err)
 	}
 	return nil
 }

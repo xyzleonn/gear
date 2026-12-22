@@ -124,33 +124,66 @@ type Session struct {
 	state State
 }
 
+// Dial oeffnet die Verbindung. Kurz nach dem Verbinden nehmen die AirPods sie
+// zwar an, antworten aber nicht: dann hilft nur eine neue.
 func Dial(d Device) (*Session, error) {
 	mac, err := d.mac()
 	if err != nil {
 		return nil, err
 	}
+	for try := 0; ; try++ {
+		s, err := open(mac)
+		if err == nil {
+			if err = s.greet(); err == nil {
+				return s, nil
+			}
+			_ = s.Close()
+		}
+		if try == 3 {
+			return nil, fmt.Errorf("AirPods antworten nicht: %w", err)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+}
+
+func open(mac [6]byte) (*Session, error) {
 	fd, err := unix.Socket(unix.AF_BLUETOOTH, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, unix.BTPROTO_L2CAP)
 	if err != nil {
-		return nil, fmt.Errorf("Bluetooth: %w", err)
+		return nil, err
 	}
 	_ = unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_SNDTIMEO, &unix.Timeval{Sec: 6})
-	if err := unix.Connect(fd, &unix.SockaddrL2{PSM: psm, Addr: mac}); err != nil {
-		_ = unix.Close(fd)
-		return nil, fmt.Errorf("AirPods antworten nicht: %w", err)
+	err = unix.Connect(fd, &unix.SockaddrL2{PSM: psm, Addr: mac})
+	if err == nil {
+		err = unix.SetNonblock(fd, true)
 	}
-	if err := unix.SetNonblock(fd, true); err != nil {
+	if err != nil {
 		_ = unix.Close(fd)
 		return nil, err
 	}
-	s := &Session{f: os.NewFile(uintptr(fd), "airpods")}
-	for _, p := range [][]byte{handshake, features, notify} {
+	return &Session{f: os.NewFile(uintptr(fd), "airpods")}, nil
+}
+
+// greet meldet sich an. Erst nach der Antwort darauf hoeren die AirPods zu.
+func (s *Session) greet() error {
+	if _, err := s.f.Write(handshake); err != nil {
+		return err
+	}
+	if err := s.f.SetReadDeadline(time.Now().Add(1500 * time.Millisecond)); err != nil {
+		return err
+	}
+	buf := make([]byte, 8192)
+	n, err := s.f.Read(buf)
+	if err != nil {
+		return err
+	}
+	s.state.take(buf[:n])
+	for _, p := range [][]byte{features, notify} {
 		if _, err := s.f.Write(p); err != nil {
-			_ = s.Close()
-			return nil, fmt.Errorf("AirPods: %w", err)
+			return err
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
-	return s, nil
+	return s.f.SetReadDeadline(time.Time{})
 }
 
 func (s *Session) Close() error { return s.f.Close() }

@@ -1,9 +1,14 @@
 package pods
 
 import (
+	"bytes"
 	"encoding/hex"
+	"errors"
+	"os"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func packet(t *testing.T, s string) []byte {
@@ -56,5 +61,36 @@ func TestOnlyPairedAirPodsAreListed(t *testing.T) {
 	}
 	if m, err := d[1].mac(); err != nil || m != [6]byte{0, 0x11, 0x22, 0x33, 0x44, 0x55} {
 		t.Fatal(m, err)
+	}
+}
+
+// Direkt nach dem Verbinden bleiben die AirPods manchmal stumm. Dann darf
+// greet nicht so tun, als waere alles gut.
+func TestGreet(t *testing.T) {
+	pair := func() (*Session, *os.File) {
+		fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_NONBLOCK, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, far := &Session{f: os.NewFile(uintptr(fds[0]), "a")}, os.NewFile(uintptr(fds[1]), "b")
+		t.Cleanup(func() { s.Close(); far.Close() })
+		return s, far
+	}
+	s, _ := pair()
+	if err := s.greet(); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Error("stumm:", err)
+	}
+	s, far := pair()
+	if _, err := far.Write(packet(t, "01 00 04 00 00 00 01 00 03 00 00 00 00 00 00 00 00 00")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.greet(); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 64)
+	for _, want := range [][]byte{handshake, features, notify} {
+		if n, err := far.Read(buf); err != nil || !bytes.Equal(buf[:n], want) {
+			t.Errorf("% x statt % x (%v)", buf[:n], want, err)
+		}
 	}
 }
