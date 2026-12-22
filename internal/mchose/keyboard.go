@@ -141,9 +141,14 @@ func (b Board) Point(slot int) int {
 func (b Board) RapidOn(slot int) bool { return b.key(slot)[1]&15 != 0 }
 
 // Rapid ist der Weg fuer Rapid Trigger beim Druecken in Hundertsteln.
-func (b Board) Rapid(slot int) float64 {
+func (b Board) Rapid(slot int) float64 { return b.path(slot, 4) }
+
+// RapidUp ist der Weg beim Loslassen.
+func (b Board) RapidUp(slot int) float64 { return b.path(slot, 6) }
+
+func (b Board) path(slot, i int) float64 {
 	k := b.key(slot)
-	v := float64((int(k[4]) | int(k[5]&1)<<8) + 1)
+	v := float64((int(k[i]) | int(k[i+1]&1)<<8) + 1)
 	switch k[3] >> 3 & 3 {
 	case 1: // Schritte von 0,005 mm
 		v /= 2
@@ -178,13 +183,17 @@ func (b Board) WithRapidOn(at []int, on bool) Board {
 }
 
 // WithRapid stellt Druecken und Loslassen gleich ein.
-func (b Board) WithRapid(at []int, v int) (Board, error) {
-	if v < MinRapid || v > MaxRapid {
-		return b, fmt.Errorf("Rapid Trigger %.2f mm außerhalb %.2f–%.2f mm", float64(v)/100, MinRapid/100., MaxRapid/100.)
+func (b Board) WithRapid(at []int, v int) (Board, error) { return b.withRapidPaths(at, v, v) }
+
+func (b Board) withRapidPaths(at []int, press, release int) (Board, error) {
+	for _, v := range []int{press, release} {
+		if v < MinRapid || v > MaxRapid {
+			return b, fmt.Errorf("Rapid Trigger %.2f mm außerhalb %.2f–%.2f mm", float64(v)/100, MinRapid/100., MaxRapid/100.)
+		}
 	}
 	for _, s := range at {
 		b.Keys[8*s+3] &= 1
-		for _, i := range []int{4, 6} {
+		for i, v := range map[int]int{4: press, 6: release} {
 			b.Keys[8*s+i] = byte(v - 1)
 			b.Keys[8*s+i+1] = b.Keys[8*s+i+1]&^1 | byte((v-1)>>8)
 		}

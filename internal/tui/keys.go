@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"gear/internal/keyboard"
+	"gear/internal/mchose"
 )
 
 // ---- Auswahl
@@ -340,6 +341,23 @@ var actionCats = func() []category {
 	return out
 }()
 
+// aceCats laesst weg, was die Ace 68 GT nicht kann.
+var aceCats = func() []category {
+	var out []category
+	for _, c := range actionCats {
+		var items []string
+		for _, n := range c.items {
+			if a, err := keyboard.ParseAction(n); err == nil && mchose.CanDo(a) {
+				items = append(items, n)
+			}
+		}
+		if len(items) > 0 {
+			out = append(out, category{c.name, items})
+		}
+	}
+	return out
+}()
+
 // factory ist die aufgedruckte Belegung der Hauptebene.
 func factory(k keyboard.Key) keyboard.Action {
 	name := strings.ToLower(k.Label)
@@ -408,12 +426,16 @@ func (m *Model) chooseAction() {
 	if layer == 1 {
 		title = "Was soll Fn + " + m.cursor().Label + " tun?"
 	}
-	m.choose(title, actionCats[0].items, m.kb.Keymap[layer][slot].String(), func(m *Model, v string) error {
+	cats := actionCats
+	if m.kb.ace {
+		cats = aceCats
+	}
+	m.choose(title, cats[0].items, m.kb.Keymap[layer][slot].String(), func(m *Model, v string) error {
 		a, err := keyboard.ParseAction(v)
 		if err == nil {
 			m.kb.Keymap[layer][slot] = a
 		}
 		return err
 	})
-	m.list.cats = actionCats
+	m.list.cats = cats
 }

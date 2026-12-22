@@ -10,7 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"gear/internal/aura"
-	"gear/internal/keyboard"
+	"gear/internal/hidraw"
 	"gear/internal/mouse"
 	"gear/internal/preset"
 )
@@ -48,11 +48,14 @@ var entries = []entry{
 		if s.kb == nil {
 			return s.absent(s.kerr)
 		}
-		return s.present(keyboard.EffectByID(s.kb.Light.Effect()).Name)
+		return s.present(s.effect().Name)
 	}},
 	{"Tastatur", "Auslösepunkt, Rapid Trigger, Tasten", tabTrigger, func(s screen) string {
 		if s.kb == nil {
 			return s.absent(s.kerr)
+		}
+		if s.kb.ace {
+			return s.present("Ace 68 GT")
 		}
 		return s.present("RS6 Plus")
 	}},
@@ -83,7 +86,7 @@ var entries = []entry{
 		if s.kb == nil {
 			return s.absent(s.kerr)
 		}
-		if s.kb.SOCD(keyA, keyD) != keyboard.SOCDOff {
+		if s.socdOn() {
 			return amber.Render("● ") + plain.Render("SOCD an")
 		}
 		return s.present("SOCD aus")
@@ -111,6 +114,9 @@ func (s screen) absent(err error) string {
 	}
 	if errors.Is(err, mouse.ErrAsleep) {
 		return faint.Render("○ ") + dim.Render("schläft")
+	}
+	if errors.Is(err, hidraw.ErrNotFound) {
+		return faint.Render("○ ") + dim.Render("nicht angeschlossen")
 	}
 	return faint.Render("○ ") + dim.Render("nicht erreichbar")
 }

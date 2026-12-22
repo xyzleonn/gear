@@ -52,6 +52,7 @@ func (m *Model) gotMchose(msg mchoseMsg) {
 	same := m.mcPaths == msg.paths && sameSlots(m.mc, msg.state)
 	m.mcPaths, m.mcerr, m.mcTried = msg.paths, msg.err, time.Now()
 	m.mc, m.mcSynced = msg.state, msg.state
+	m.showAce()
 	if !same { // alte Staende gehoeren zu anderen Geraeten oder Speicherplaetzen
 		m.undo = slices.Clone(m.undo)
 		for i := range m.undo {

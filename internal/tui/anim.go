@@ -9,11 +9,23 @@ import (
 
 // moving nennt die Effekte, die sich bewegen. Die Vorschau ist angenaehert.
 func moving(effect byte) bool {
-	switch effect {
+	switch similar(effect) {
 	case 0, 1, 2, 3, 4, 5:
 		return false
 	}
 	return true
+}
+
+// similar nennt zu Effekten der Ace (ab 100) einen aehnlichen der RS6 Plus. Ohne
+// Gegenstueck zeigt die Vorschau nur die Farbe.
+func similar(effect byte) byte {
+	if effect < 100 {
+		return effect
+	}
+	if e, ok := map[byte]byte{101: 13, 104: 6, 106: 7, 110: 11, 113: 39, 115: 31}[effect]; ok {
+		return e
+	}
+	return 2
 }
 
 func wave(v float64) float64 { return 0.5 + 0.5*math.Sin(2*math.Pi*v) }

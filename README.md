@@ -59,7 +59,7 @@ Die Bilder zeigen Beispielwerte.
 |---|---|
 | ATK RS6 Plus (`373b:120f`) | alles für die Tastatur |
 | ATK Fierce X am 8K-Dongle (`373b:101b`) | alles für die Maus |
-| MCHOSE Ace 68 GT | Licht, Auslösepunkt, Rapid Trigger, Abtastrate, SOCD, Win-Sperre, Presets |
+| MCHOSE Ace 68 GT | Licht, Auslösepunkt, Rapid Trigger, Belegung, Abtastrate, SOCD, Win-Sperre, Presets |
 | MCHOSE A7 V2 Ultra und L7 Pro | Akku, DPI, Abtastrate |
 | ASUS-Mainboard mit Aura (`0b05:1939`) | Farbe, Effekt, Helligkeit |
 | AirPods | Verbindung, Akku, Geräuschmodus |
@@ -133,6 +133,7 @@ wird beim ersten Start kopiert.
 ## Grenzen
 
 - Firmware-Updates, Bootloader und Werksreset sind absichtlich nicht dabei.
+- Licht, Auslösung, Belegung und Extras zeigen die angesteckte Tastatur. Sind beide da, zeigen sie die RS6 Plus, die Ace 68 GT steht unter MCHOSE. Profile speichern die Ace noch nicht.
 - An der Ace 68 GT schaltet gear SOCD für A und D nur an und aus. Der Modus kommt aus der MCHOSE-Software.
 - Die MCHOSE-Mäuse sind bei Presets und Szenen nicht dabei, Profile und `gear backup` umfassen kein MCHOSE-Gerät.
 - Bei MCHOSE wird nur der aktive Speicherplatz geändert, danach liest gear zur Kontrolle zurück.

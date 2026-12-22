@@ -50,6 +50,7 @@ type kbState struct {
 	keyboard.State
 	version string
 	limits  keyboard.Limits
+	ace     bool // zeigt die Ace 68 GT, Änderungen gehen an mc.Board
 }
 
 type msState struct {
@@ -251,7 +252,7 @@ func (m *Model) fail(err error) { m.status, m.bad = err.Error(), true }
 
 func (m *Model) snap() snapshot {
 	var s snapshot
-	if m.kb != nil {
+	if m.rs6() {
 		k := m.kb.State
 		s.kb = &k
 	}
@@ -271,7 +272,21 @@ func (m *Model) snap() snapshot {
 // haben. Schnelle Schritte derselben Gruppe sind ein Rueckgaengig-Schritt.
 func (m *Model) change(group string, fn func()) tea.Cmd {
 	old := m.snap()
+	var shown keyboard.State
+	if m.kb != nil {
+		shown = m.kb.State
+	}
 	fn()
+	if m.kb != nil && m.kb.ace {
+		if m.mc == old.mc && m.kb.State != shown {
+			b, err := m.mc.Board.WithState(m.kb.State)
+			if err != nil {
+				m.fail(err)
+			}
+			m.mc.Board = b
+		}
+		m.showAce()
+	}
 	kb := old.kb != nil && m.kb != nil && *old.kb != m.kb.State
 	ms := old.ms != nil && m.ms != nil && *old.ms != m.ms.set
 	bd := old.bd != nil && m.board != nil && *old.bd != *m.board
@@ -296,7 +311,7 @@ func (m *Model) change(group string, fn func()) tea.Cmd {
 		m.say("Ändere …")
 	}
 	delay := 600 * time.Millisecond
-	if bd || mc && old.mc.Board.SOCD() != m.mc.Board.SOCD() || kb && !ms && (old.kb.Light != m.kb.Light || old.kb.Pairs != m.kb.Pairs) {
+	if bd || mc && (old.mc.Board.Set != m.mc.Board.Set || old.mc.Board.SOCD() != m.mc.Board.SOCD()) || kb && !ms && (old.kb.Light != m.kb.Light || old.kb.Pairs != m.kb.Pairs) {
 		delay = 150 * time.Millisecond
 	}
 	return tea.Tick(delay, func(time.Time) tea.Msg { return flushMsg(n) })
@@ -310,7 +325,7 @@ func (m *Model) undoLast() {
 	}
 	s := m.undo[n-1]
 	m.undo = m.undo[:n-1]
-	if s.kb != nil && m.kb != nil {
+	if s.kb != nil && m.rs6() {
 		m.kb.State = *s.kb
 	}
 	if s.ms != nil && m.ms != nil {
@@ -402,7 +417,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		if msg.berr != nil {
 			m.fail(msg.berr)
 		}
-		if m.kb != nil {
+		if m.rs6() {
 			s := m.kb.State
 			m.synced = &s
 		}
@@ -477,7 +492,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		if msg.kb != nil {
 			m.synced = msg.kb
-			if m.kb != nil && m.kb.Pairs == msg.kb.Pairs {
+			if m.rs6() && m.kb.Pairs == msg.kb.Pairs {
 				m.kb.State = m.kb.KeepLocked(*msg.kb)
 			}
 		}
@@ -633,7 +648,7 @@ func (m *Model) toggleSOCD() {
 		return
 	}
 	on := !m.socdOn() // ist es irgendwo an, geht es ueberall aus
-	if m.kb != nil && on != (m.kb.SOCD(keyA, keyD) != keyboard.SOCDOff) {
+	if m.rs6() && on != (m.kb.SOCD(keyA, keyD) != keyboard.SOCDOff) {
 		s, err := profile.ToggleSOCD(m.kb.State)
 		if err != nil {
 			m.fail(err)
@@ -651,8 +666,39 @@ func (m *Model) toggleSOCD() {
 	}
 }
 
+// rs6: die Tastatur-Bereiche zeigen die RS6 Plus.
+func (m Model) rs6() bool { return m.kb != nil && !m.kb.ace }
+
+// showAce stellt die Tastatur-Bereiche auf die Ace, solange keine RS6 Plus da ist.
+func (m *Model) showAce() {
+	if m.rs6() {
+		return
+	}
+	m.kb = nil
+	if m.mc.HasBoard {
+		m.kb = &kbState{State: m.mc.Board.State(), limits: mchose.Limits, ace: true}
+	}
+}
+
+func (m Model) effects() []keyboard.Effect {
+	if m.kb != nil && m.kb.ace {
+		return mchose.StateEffects
+	}
+	return keyboard.Effects
+}
+
+func (m Model) effect() keyboard.Effect {
+	id := m.kb.Light.Effect()
+	for _, e := range m.effects() {
+		if e.ID == id {
+			return e
+		}
+	}
+	return keyboard.EffectByID(id)
+}
+
 func (m Model) socdOn() bool {
-	return m.kb != nil && m.kb.SOCD(keyA, keyD) != keyboard.SOCDOff || m.mc.HasBoard && m.mc.Board.SOCD()
+	return m.rs6() && m.kb.SOCD(keyA, keyD) != keyboard.SOCDOff || m.mc.HasBoard && m.mc.Board.SOCD()
 }
 
 func (m *Model) tabKey(s string) tea.Cmd {
@@ -770,7 +816,7 @@ func (m Model) click(msg tea.MouseClickMsg) (Model, tea.Cmd) {
 		return m, c
 	case "effect":
 		m.row, m.onRows = 0, true
-		c := m.change("effekt", func() { m.kb.Light = m.kb.Light.WithEffect(keyboard.Effects[n].ID) })
+		c := m.change("effekt", func() { m.kb.Light = m.kb.Light.WithEffect(m.effects()[n].ID) })
 		return m, c
 	case "part":
 		m.parts ^= preset.Part(1 << n)
@@ -830,9 +876,9 @@ func next(steps []int, v, d int) int {
 	return steps[min(max(i+one(d), 0), len(steps)-1)]
 }
 
-func effectNames() []string {
+func (m Model) effectNames() []string {
 	var out []string
-	for _, e := range keyboard.Effects {
+	for _, e := range m.effects() {
 		out = append(out, e.Name)
 	}
 	return out
@@ -866,15 +912,15 @@ func (m *Model) keyLight(s string) {
 	if s == "enter" {
 		switch m.row {
 		case 0:
-			m.choose("Effekt", effectNames(), keyboard.EffectByID(l.Effect()).Name, func(m *Model, v string) error {
-				i := slices.Index(effectNames(), v)
-				m.kb.Light = m.kb.Light.WithEffect(keyboard.Effects[i].ID)
+			m.choose("Effekt", m.effectNames(), m.effect().Name, func(m *Model, v string) error {
+				i := slices.Index(m.effectNames(), v)
+				m.kb.Light = m.kb.Light.WithEffect(m.effects()[i].ID)
 				return nil
 			})
 		case 1:
 			m.pick("Farbe", keyboard.RGB(l.Color()), true, func(m *Model, c keyboard.RGB) error {
 				m.kb.Light = m.kb.Light.WithColor(c)
-				if !keyboard.EffectByID(m.kb.Light.Effect()).Color {
+				if !m.effect().Color {
 					m.kb.Light = m.kb.Light.WithEffect(2)
 				}
 				return nil
@@ -896,9 +942,10 @@ func (m *Model) keyLight(s string) {
 	}
 	switch m.row {
 	case 0:
-		i := slices.IndexFunc(keyboard.Effects, func(e keyboard.Effect) bool { return e.ID == l.Effect() })
-		n := len(keyboard.Effects)
-		l = l.WithEffect(keyboard.Effects[((max(i, 0)+one(d))%n+n)%n].ID)
+		all := m.effects()
+		i := slices.IndexFunc(all, func(e keyboard.Effect) bool { return e.ID == l.Effect() })
+		n := len(all)
+		l = l.WithEffect(all[((max(i, 0)+one(d))%n+n)%n].ID)
 	case 1:
 		h, sat, v := toHSV(l.Color())
 		if sat < 0.05 { // Grau hat keinen Farbton
@@ -908,7 +955,11 @@ func (m *Model) keyLight(s string) {
 	case 2:
 		l = l.WithBrightness(stepByte(l.Brightness(), clampStep(d, 5, 20), 100))
 	case 3:
-		l = l.WithSpeed(stepByte(l.Speed(), clampStep(d, 5, 25), 255))
+		small, big := 5, 25
+		if m.kb.ace { // kennt nur fünf Stufen
+			small, big = 64, 64
+		}
+		l = l.WithSpeed(stepByte(l.Speed(), clampStep(d, small, big), 255))
 	case 4:
 		if m.theme < 0 && d < 0 {
 			m.setTheme(-1)
@@ -1125,6 +1176,10 @@ func (m *Model) setSOCD(i int) error {
 // Zeilen im Extras-Tab: SOCD, Win-Sperre, Totzone oben, Totzone unten,
 // Abtastrate.
 func (m *Model) keyExtras(s string) {
+	if m.kb != nil && m.kb.ace {
+		m.keyAceExtras(s)
+		return
+	}
 	if m.kb == nil || m.move(s, 5) {
 		return
 	}
@@ -1161,6 +1216,27 @@ func (m *Model) keyExtras(s string) {
 	}
 }
 
+// Zeilen an der Ace: SOCD, Win-Sperre, Abtastrate.
+func (m *Model) keyAceExtras(s string) {
+	if m.move(s, 3) {
+		return
+	}
+	d := dir(s)
+	if d == 0 && s != "enter" && s != "space" {
+		return
+	}
+	switch m.row {
+	case 0:
+		m.toggleSOCD()
+	case 1:
+		m.kb.Extra = m.kb.Extra.WithWinLock(!m.kb.Extra.WinLock())
+	case 2:
+		if d != 0 {
+			m.kb.Extra.Rate = next(mchose.BoardRates, m.kb.Extra.Rate, d)
+		}
+	}
+}
+
 func (m *Model) keyPresets(s string) {
 	if m.move(s, len(preset.All)) {
 		return
@@ -1172,7 +1248,7 @@ func (m *Model) keyPresets(s string) {
 		p := preset.All[m.row]
 		var missing []string
 		var err error
-		if m.kb != nil {
+		if m.rs6() {
 			m.kb.State = p.Keyboard(m.kb.State, m.kb.limits, m.parts)
 			m.theme = -1
 		}

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"gear/internal/hidraw"
 	"gear/internal/keyboard"
 	"gear/internal/mouse"
 	"gear/internal/preset"
@@ -51,7 +53,7 @@ func (m Model) accentColor() keyboard.RGB {
 	switch e := m.kb.Light.Effect(); {
 	case e == keyboard.EffectCustom:
 		l = m.kb.Colors[keyboard.Cols*2+1] // Taste A
-	case !keyboard.EffectByID(e).Color:
+	case !m.effect().Color:
 		return c
 	}
 	h, s, _ := toHSV(l)
@@ -129,7 +131,7 @@ func (s screen) render() string {
 	switch {
 	case s.bad:
 		mark, st = "✗ ", alarm
-	case s.busy || s.dirtyKb || s.dirtyMs || s.dirtyBd:
+	case s.busy || s.dirtyKb || s.dirtyMs || s.dirtyBd || s.dirtyMc:
 		mark, st = "… ", s.acc
 	}
 	status := ansi.Truncate(strings.ReplaceAll(s.status, "\n", "; "), s.W-14, "…")
@@ -181,7 +183,7 @@ func (s screen) devices(room int) string {
 			}
 			out[len(out)-1] += l
 		}
-		if s.kb != nil {
+		if s.rs6() {
 			add("RS6 Plus")
 		}
 		if s.mc.HasBoard {
@@ -362,6 +364,13 @@ func (s screen) missing(err error) (string, string) {
 	if err == nil {
 		return "\n  " + dim.Render("Lese Gerät …"), "F5 neu lesen · q beenden"
 	}
+	if errors.Is(err, hidraw.ErrNotFound) {
+		who, _, _ := strings.Cut(err.Error(), ":")
+		if s.mcerr != nil && who == "Tastatur" { // die Ace ist da, antwortet aber nicht
+			return "\n  " + alarm.Render(s.mcerr.Error()), "F5 neu lesen · q beenden"
+		}
+		return "\n  " + dim.Render(who+" nicht angeschlossen."), "F5 neu lesen · q beenden"
+	}
 	return "\n  " + alarm.Render(err.Error()), "F5 neu lesen · q beenden"
 }
 
@@ -372,7 +381,7 @@ func (s screen) keyColor(k keyboard.Key) keyboard.RGB {
 	if s.picker != nil && s.picker.live {
 		return s.picker.c
 	}
-	l := s.kb.Light
+	l := s.kb.Light.WithEffect(similar(s.kb.Light.Effect()))
 	var c keyboard.RGB
 	switch {
 	case l.Effect() == 0:
@@ -490,7 +499,7 @@ func (s screen) viewLight() (string, string) {
 		return s.missing(s.kerr)
 	}
 	l := s.kb.Light
-	e := keyboard.EffectByID(l.Effect())
+	e := s.effect()
 	note := func(used bool) string {
 		if used {
 			return ""
@@ -519,12 +528,12 @@ func (s screen) viewLight() (string, string) {
 		return body, help
 	}
 	var items []string
-	at := slices.IndexFunc(keyboard.Effects, func(x keyboard.Effect) bool { return x.ID == l.Effect() })
-	from, to := window(len(keyboard.Effects), at, s.H-3)
+	at := slices.IndexFunc(s.effects(), func(x keyboard.Effect) bool { return x.ID == l.Effect() })
+	from, to := window(len(s.effects()), at, s.H-3)
 	for i := from; i < to; i++ {
-		n := "  " + dim.Render(keyboard.Effects[i].Name)
+		n := "  " + dim.Render(s.effects()[i].Name)
 		if i == at {
-			n = s.acc.Render("▌ ") + strong.Render(keyboard.Effects[i].Name)
+			n = s.acc.Render("▌ ") + strong.Render(s.effects()[i].Name)
 		}
 		items = append(items, s.zones.mark(fmt.Sprint("effect:", i), pad(n, 28)))
 	}
@@ -775,6 +784,24 @@ func (s screen) viewExtras() (string, string) {
 		return s.under("", "", "")
 	}
 	e := s.kb.Extra
+	if s.kb.ace {
+		rows := []string{
+			s.acc.Bold(true).Render("ACE 68 GT"), "",
+			s.row(0, "SOCD A + D", s.toggle(s.socdOn())),
+			s.row(1, "Win-Sperre", s.toggle(e.WinLock())),
+			s.row(2, "Abtastrate", s.arrows(2, fmt.Sprintf("%d Hz", e.Rate))),
+			"",
+		}
+		hint := []string{
+			"Was gilt, wenn A und D zugleich gedrückt sind. In CS2 auf offiziellen Servern verboten: s schaltet es in jedem Bereich sofort aus und wieder ein. Welche Taste gewinnt, stellst du in der MCHOSE-Software ein.",
+			"Sperrt die Win-Taste. Achtung: Alle Hyprland-Kürzel mit Super gehen dann nicht.",
+			"Höher reagiert schneller, braucht aber mehr CPU.",
+		}[min(s.Model.row, 2)]
+		for l := range strings.SplitSeq(ansi.Wordwrap(hint, s.W-4, " "), "\n") {
+			rows = append(rows, "  "+dim.Render(l))
+		}
+		return strings.Join(rows, "\n"), "↑↓ wählen · ←→ ändern · Enter umschalten · u zurücknehmen"
+	}
 	rows := []string{
 		s.acc.Bold(true).Render("GANZE TASTATUR"), "",
 		s.row(0, "SOCD A + D", s.arrows(0, socdModes[s.socdIndex()].name)),
