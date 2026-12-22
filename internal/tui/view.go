@@ -182,11 +182,8 @@ func (s screen) mouseName() string {
 }
 
 func (s screen) tabBar() string {
-	if s.tab == tabDrives {
-		return s.acc.Bold(true).Render("LAUFWERKE")
-	}
-	if s.tab == tabPods {
-		return s.acc.Bold(true).Render("KOPFHÖRER")
+	if s.tab >= tabDrives {
+		return s.acc.Bold(true).Render([]string{"LAUFWERKE", "KOPFHÖRER", "SZENEN", "ÜBERSICHT"}[s.tab-tabDrives])
 	}
 	var b strings.Builder
 	for i, t := range s.tabs() {
@@ -232,6 +229,10 @@ func (s screen) body() (string, string) {
 		return s.viewDrives()
 	case tabPods:
 		return s.viewPods()
+	case tabScenes:
+		return s.viewScenes()
+	case tabOverview:
+		return s.viewOverview()
 	}
 	return s.viewProfiles()
 }

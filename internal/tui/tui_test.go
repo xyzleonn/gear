@@ -14,6 +14,8 @@ import (
 	"gear/internal/mouse"
 	"gear/internal/pods"
 	"gear/internal/preset"
+	"gear/internal/scene"
+	"gear/internal/system"
 )
 
 func press(t *testing.T, m Model, keys ...string) Model {
@@ -107,8 +109,11 @@ func TestEverythingFits(t *testing.T) {
 				t.Errorf("%v Preset %s: %d Zeilen oder gekürzt", sz, preset.All[i].ID, h)
 			}
 		}
+		check("Szenen", withScenes(t, m))
+		check("Szene Farbe", press(t, withScenes(t, m), "l", "down", "down", "down", "enter"))
+		check("Übersicht", withOverview(m))
 		check("Kopfhörer", withPods(m))
-		check("Kein Kopfhörer", press(t, press(t, m, "esc"), "5"))
+		check("Kein Kopfhörer", press(t, press(t, m, "esc"), "7"))
 		check("Laufwerke", withDrives(m))
 		check("PC-Farbe", press(t, m, "8", "down", "enter"))
 		check("Farbwähler", press(t, m, "1", "down", "enter"))
@@ -422,7 +427,7 @@ func TestFactoryKeysAreKnown(t *testing.T) {
 func TestHome(t *testing.T) {
 	m := ready(t)
 	m.home, m.at = true, 0
-	if m = press(t, m, "down", "down", "enter"); m.home || m.tab != tabMouse {
+	if m = press(t, m, "down", "down", "enter"); m.home || m.tab != tabLight {
 		t.Fatal("Enter", m.home, m.tab)
 	}
 	if m = press(t, m, "esc"); !m.home || m.at != 2 {
@@ -431,7 +436,7 @@ func TestHome(t *testing.T) {
 	if m = press(t, m, "up", "up", "up"); m.at != len(m.entries())-1 {
 		t.Fatal("oben geht es unten weiter", m.at)
 	}
-	if m = clickOn(t, m, "home:1"); m.home || m.tab != tabTrigger {
+	if m = clickOn(t, m, "home:3"); m.home || m.tab != tabTrigger {
 		t.Fatal("Klick", m.home, m.tab)
 	}
 	// Eine Auswahl wird zuerst geleert.
@@ -560,5 +565,62 @@ func TestPods(t *testing.T) {
 	m.gotPods(podsMsg{})
 	if m = press(t, m, "enter", "right"); m.busy || !strings.Contains(m.View().Content, "gekoppelt") {
 		t.Fatal("leere Liste")
+	}
+}
+
+func withScenes(t *testing.T, m Model) Model {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	m.scenes, m.scerr = scene.Load()
+	m.open(tabScenes)
+	return m
+}
+
+func withOverview(m Model) Model {
+	m = withPods(withDrives(m))
+	m.open(tabOverview)
+	m.sys = systemMsg{temps: []system.Temp{{Name: "SSD", C: 29}, {Name: "Prozessor", C: 71}, {Name: "Grafikkarte", C: 90}}, audio: system.Audio{Name: "Sharkoon Gaming DAC Pro S", Volume: 40}}
+	return m
+}
+
+func TestScenes(t *testing.T) {
+	m := withScenes(t, ready(t))
+	m = press(t, m, "p", "down", "enter")
+	if m.scenes.Scenes[0].Preset != preset.All[1].ID {
+		t.Fatal(m.scenes.Scenes[0])
+	}
+	m = press(t, m, "l", "down", "down", "down", "enter")
+	if m.picker == nil {
+		t.Fatal("kein Farbwähler", m.list)
+	}
+	if m = press(t, m, "0", "0", "f", "f", "0", "0", "enter"); m.scenes.Scenes[0].Board != "#00ff00" || m.modal() {
+		t.Fatal(m.scenes.Scenes[0])
+	}
+	m = press(t, m, "k", "enter", "+", "N", "a", "h", "enter")
+	if n := len(m.scenes.Scenes); n != 5 || m.scenes.Scenes[4].Name != "Nah" || m.row != 4 {
+		t.Fatal(m.scenes, m.row)
+	}
+	if m = press(t, m, "x", "j"); len(m.scenes.Scenes) != 4 {
+		t.Fatal("nicht gelöscht")
+	}
+	if f, err := scene.Load(); err != nil || f.Scenes[0].Board != "#00ff00" || len(f.Scenes) != 4 {
+		t.Fatal("nicht gespeichert", f, err)
+	}
+	m = press(t, m, "up", "up", "up", "up")
+	n, c := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if c == nil || !n.(Model).busy {
+		t.Fatal("Szene startet nicht")
+	}
+	m.dirtyKb = true
+	if m = press(t, m, "enter"); m.busy {
+		t.Fatal("startet trotz offener Änderung")
+	}
+}
+
+func TestOverview(t *testing.T) {
+	c := withOverview(size(ready(t), 100, 30)).View().Content
+	for _, want := range []string{"DAC Pro S", "71 °C", "Akku 15 %", "30 GB frei", "RS6 Plus"} {
+		if !strings.Contains(c, want) {
+			t.Errorf("%q fehlt", want)
+		}
 	}
 }

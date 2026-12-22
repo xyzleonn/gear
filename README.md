@@ -8,6 +8,8 @@ Terminal-Dashboard für meine Geräte. Hieß früher `atk`, der alte Befehl geht
 `gear` öffnet die Startseite, `gear help` zeigt die Kurzbefehle.
 
 Bereiche: Licht, Auslösung (Auslösepunkt, Rapid Trigger), Belegung (auch Fn-Ebene), Maus, Extras, Presets, Profile.
+Szenen: `gear scene gaming` stellt Tastatur, Maus, PC-Licht und Kopfhörer zusammen um (`~/.config/gear/szenen.json`). Auf Wunsch folgt das PC-Licht der Akzentfarbe des Wallpapers.
+Übersicht: alle Geräte, Lautstärke und Temperaturen auf einer Seite.
 Kopfhörer (über die Startseite): AirPods verbinden, Akku, Geräuschmodus. Koppeln geht über die Bluetooth-Einstellungen. Protokoll nach [LibrePods](https://github.com/kavishdevar/librepods).
 Laufwerke (über die Startseite): USB-Sticks und Speicherkarten einhängen und sicher auswerfen, über `udisks2`. Formatiert wird nichts.
 Board: Licht am ASUS-Mainboard (Aura, `0b05:1939`), nur wenn vorhanden.

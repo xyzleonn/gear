@@ -20,6 +20,7 @@ import (
 	"gear/internal/pods"
 	"gear/internal/preset"
 	"gear/internal/profile"
+	"gear/internal/scene"
 	"gear/internal/tui"
 )
 
@@ -35,6 +36,8 @@ gear board effect NAME|NR    ohne Angabe: Liste
 gear board brightness 0-100
 gear board apply             zuletzt eingestelltes Licht setzen
 gear board save              dauerhaft im Mainboard speichern
+gear scene [NAME]            alles zusammen umstellen (ohne Name: Liste)
+gear accent                  PC-Licht an die Akzentfarbe, wenn das eingeschaltet ist
 gear pods                    AirPods: Akku und Modus
 gear pods connect|disconnect [NAME]
 gear pods mode off|anc|transparency|adaptive
@@ -91,6 +94,10 @@ func run(a []string) error {
 		return nil
 	case a[0] == "light" && len(a) >= 3:
 		return light(a[1], strings.Join(a[2:], " "))
+	case a[0] == "scene":
+		return sceneCmd(strings.Join(a[1:], " "))
+	case a[0] == "accent" && len(a) == 1:
+		return accent()
 	case a[0] == "pods":
 		return podsCmd(a[1:])
 	case a[0] == "drives":
@@ -312,26 +319,9 @@ func applyPreset(a []string) error {
 			return fmt.Errorf("%q unbekannt, möglich sind +dpi, +win und +socd", x)
 		}
 	}
-	e1 := device.Keyboard(func(k *keyboard.Keyboard) error {
-		lim, err := k.Limits()
-		if err != nil {
-			return err
-		}
-		base, err := k.State()
-		if err != nil {
-			return err
-		}
-		_, _, err = k.Apply(p.Keyboard(base, lim, parts), base)
-		return err
-	})
+	e1, e2 := device.ApplyPreset(p, parts)
 	if e1 == nil {
 		fmt.Println("Tastatur:", p.Name)
-	}
-	s, e2 := device.ReadMouse()
-	if e2 == nil {
-		if s, e2 = p.Mouse(s, parts); e2 == nil {
-			e2 = device.ApplyMouse(s)
-		}
 	}
 	if e2 == nil {
 		fmt.Println("Maus:", p.Name)
@@ -385,6 +375,67 @@ func light(what, v string) error {
 	})
 }
 
+func setPodMode(d pods.Device, want pods.Mode) error {
+	s, err := pods.Dial(d)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	// Erst den alten Stand abwarten, damit er nicht als Antwort zaehlt.
+	if _, err := s.Ask(6*time.Second, func(st pods.State) bool { return st.Mode != 0 }); err != nil {
+		return err
+	}
+	if err := s.Set(want); err != nil {
+		return err
+	}
+	if _, err := s.Ask(4*time.Second, func(st pods.State) bool { return st.Mode == want }); err != nil {
+		return fmt.Errorf("Modus nicht bestätigt: %w", err)
+	}
+	return nil
+}
+
+func sceneCmd(name string) error {
+	f, err := scene.Load()
+	if err != nil {
+		return err
+	}
+	if name == "" {
+		for _, s := range f.Scenes {
+			fmt.Println(s.Name)
+		}
+		return nil
+	}
+	s, ok := f.ByName(name)
+	if !ok {
+		return fmt.Errorf("Szene %q unbekannt, Liste: gear scene", name)
+	}
+	var set func(pods.Mode) error
+	if s.Pods != "" {
+		all, _ := pods.List() // ohne Bluetooth: nicht erreichbar
+		if i := slices.IndexFunc(all, func(d pods.Device) bool { return d.Connected }); i >= 0 {
+			set = func(m pods.Mode) error { return setPodMode(all[i], m) }
+		}
+	}
+	missing, err := s.Apply(set)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Szene %s ist an.\n", s.Name)
+	if len(missing) > 0 {
+		fmt.Println("Aber:", strings.Join(missing, ", "))
+	}
+	return nil
+}
+
+// accent ruft die Shell nach einem Farbwechsel auf.
+func accent() error {
+	f, err := scene.Load()
+	if err != nil || !f.Follow || !aura.Present() {
+		return err
+	}
+	return scene.FollowAccent()
+}
+
 func podsCmd(a []string) error {
 	all, err := pods.List()
 	if err != nil {
@@ -422,25 +473,18 @@ func podsCmd(a []string) error {
 	if live < 0 {
 		return errors.New("AirPods sind nicht verbunden")
 	}
+	if want != 0 {
+		if err := setPodMode(all[live], want); err != nil {
+			return err
+		}
+		fmt.Println(want)
+		return nil
+	}
 	s, err := pods.Dial(all[live])
 	if err != nil {
 		return err
 	}
 	defer s.Close()
-	if want != 0 {
-		// Erst den alten Stand abwarten, damit er nicht als Antwort zaehlt.
-		if _, err := s.Ask(6*time.Second, func(st pods.State) bool { return st.Mode != 0 }); err != nil {
-			return err
-		}
-		if err := s.Set(want); err != nil {
-			return err
-		}
-		if _, err := s.Ask(4*time.Second, func(st pods.State) bool { return st.Mode == want }); err != nil {
-			return fmt.Errorf("Modus nicht bestätigt: %w", err)
-		}
-		fmt.Println(want)
-		return nil
-	}
 	st, err := s.Ask(6*time.Second, func(st pods.State) bool { return st.Mode != 0 && len(st.Parts) > 0 })
 	fmt.Printf("%s %s, Modus: %s\n", all[live].Name, st.Model, st.Mode)
 	for _, p := range st.Parts {

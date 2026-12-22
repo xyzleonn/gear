@@ -11,6 +11,7 @@ import (
 	"gear/internal/aura"
 	"gear/internal/keyboard"
 	"gear/internal/mouse"
+	"gear/internal/preset"
 	"gear/internal/profile"
 )
 
@@ -107,6 +108,29 @@ func ReadMouse() (mouse.Settings, error) {
 
 func ApplyMouse(s mouse.Settings) error {
 	return Mouse(func(m *mouse.Mouse) error { return m.SetSettings(s) })
+}
+
+// ApplyPreset stellt Tastatur und Maus unabhaengig voneinander um.
+func ApplyPreset(p preset.Preset, parts preset.Part) (kb, ms error) {
+	kb = Keyboard(func(k *keyboard.Keyboard) error {
+		lim, err := k.Limits()
+		if err != nil {
+			return err
+		}
+		base, err := k.State()
+		if err != nil {
+			return err
+		}
+		_, _, err = k.Apply(p.Keyboard(base, lim, parts), base)
+		return err
+	})
+	s, ms := ReadMouse()
+	if ms == nil {
+		if s, ms = p.Mouse(s, parts); ms == nil {
+			ms = ApplyMouse(s)
+		}
+	}
+	return kb, ms
 }
 
 // Capture liest beide Geraete. Fehlt eins, enthaelt das Profil nur das

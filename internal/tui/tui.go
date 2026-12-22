@@ -19,6 +19,7 @@ import (
 	"gear/internal/pods"
 	"gear/internal/preset"
 	"gear/internal/profile"
+	"gear/internal/scene"
 )
 
 const (
@@ -32,6 +33,8 @@ const (
 	tabBoard  // letzter in der Leiste: faellt ohne Controller weg
 	tabDrives // ab hier nur ueber die Startseite
 	tabPods
+	tabScenes
+	tabOverview
 )
 
 var tabs = []string{"LICHT", "AUSLÖSUNG", "BELEGUNG", "MAUS", "EXTRAS", "PRESETS", "PROFILE", "BOARD"}
@@ -108,6 +111,9 @@ type Model struct {
 	pods       []pods.Device
 	poderr     error
 	link       link
+	scenes     scene.File
+	scerr      error
+	sys        systemMsg
 	profiles   []string
 
 	synced           *keyboard.State // zuletzt am Geraet bestaetigt
@@ -136,7 +142,8 @@ type Model struct {
 const reading = "Lese Geräte …"
 
 func New() Model {
-	return Model{home: true, w: 80, h: 24, picked: map[int]bool{}, parts: preset.Default, theme: -1, load: load, onRows: true,
+	scenes, scerr := scene.Load()
+	return Model{scenes: scenes, scerr: scerr, home: true, w: 80, h: 24, picked: map[int]bool{}, parts: preset.Default, theme: -1, load: load, onRows: true,
 		zones: &zones{}, profiles: profile.List(), busy: true, status: reading}
 }
 
@@ -145,7 +152,9 @@ func Run() error {
 	return err
 }
 
-func (m Model) Init() tea.Cmd { return tea.Batch(m.reload(), listDrives, listPods, watchDrives()) }
+func (m Model) Init() tea.Cmd {
+	return tea.Batch(m.reload(), listDrives, listPods, readSystem, watchDrives())
+}
 
 func (m Model) reload() tea.Cmd { return func() tea.Msg { return m.load() } }
 
@@ -358,10 +367,15 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		if m.home || m.tab == tabDrives {
 			return m, tea.Batch(listDrives, listPods, watchDrives())
 		}
-		if m.tab == tabPods {
+		switch m.tab {
+		case tabPods, tabScenes:
 			return m, tea.Batch(listPods, watchDrives())
+		case tabOverview:
+			return m, tea.Batch(listDrives, listPods, readSystem, watchDrives())
 		}
 		return m, watchDrives()
+	case systemMsg:
+		m.sys = msg
 	case podsMsg:
 		return m, m.gotPods(msg)
 	case dialMsg:
@@ -584,6 +598,10 @@ func (m *Model) tabKey(s string) tea.Cmd {
 		return m.keyDrives(s)
 	case tabPods:
 		return m.keyPods(s)
+	case tabScenes:
+		return m.keyScenes(s)
+	case tabOverview:
+		return m.keyOverview(s)
 	}
 	return nil
 }

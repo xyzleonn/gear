@@ -33,6 +33,17 @@ type entry struct {
 }
 
 var entries = []entry{
+	{"Übersicht", "alle Geräte, Ton, Temperaturen", tabOverview, func(s screen) string {
+		for _, t := range s.sys.temps {
+			if t.Name == "Prozessor" {
+				return dim.Render(fmt.Sprintf("  Prozessor %d °C", t.C))
+			}
+		}
+		return ""
+	}},
+	{"Szenen", "alles zusammen umstellen", tabScenes, func(s screen) string {
+		return dim.Render(fmt.Sprintf("  %d Szenen", len(s.scenes.Scenes)))
+	}},
 	{"Licht", "Effekte, Farben, einzelne Tasten", tabLight, func(s screen) string {
 		if s.kb == nil {
 			return s.absent(s.kerr)
@@ -124,7 +135,7 @@ func (m Model) keyHome(s string) Model {
 func (s screen) viewHome() (string, string) {
 	var out []string
 	mid := func(l string) { out = append(out, strings.Repeat(" ", max((s.W-ansi.StringWidth(l))/2, 0))+l) }
-	roomy := s.H >= 28
+	roomy := s.H >= 32
 	if roomy {
 		out = append(out, "")
 	}
@@ -140,7 +151,7 @@ func (s screen) viewHome() (string, string) {
 		if i == s.at {
 			mark, name, desc = s.acc.Render("▌ "), strong, dim
 		}
-		l := mark + s.acc.Render(fmt.Sprint(i+1)) + "  " + name.Render(pad(e.name, 11)) + desc.Render(pad(e.desc, 37))
+		l := mark + s.acc.Render(fmt.Sprintf("%2d", i+1)) + "  " + name.Render(pad(e.name, 11)) + desc.Render(pad(e.desc, 36))
 		mid(s.zones.mark(fmt.Sprint("home:", i), pad(l+e.state(s), w)))
 		if roomy {
 			out = append(out, "")
