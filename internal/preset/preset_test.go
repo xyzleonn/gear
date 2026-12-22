@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"gear/internal/keyboard"
+	"gear/internal/mchose"
 	"gear/internal/mouse"
 )
 
@@ -102,5 +103,52 @@ func TestThemesPaintEveryKey(t *testing.T) {
 		if s.Light.Effect() != keyboard.EffectCustom || s.Light.Brightness() == 0 {
 			t.Error(th.Name, "nicht sichtbar")
 		}
+	}
+}
+
+func TestAce(t *testing.T) {
+	var base mchose.Board
+	base, _ = base.WithPoint(mchose.Keys, 200)
+	base, _ = base.WithRapid(mchose.Keys, 40)
+	base = base.WithRapidOn(mchose.Keys, true)
+	for _, p := range All {
+		if got, err := p.Ace(base, 0); err != nil || got != base {
+			t.Errorf("%s: ändert ohne Teile etwas (%v)", p.ID, err)
+		}
+		if _, err := p.Ace(base, Default); err != nil {
+			t.Errorf("%s: %v", p.ID, err)
+		}
+	}
+	fps, _ := All[0].Ace(base, Default)
+	for _, s := range mchose.WASD {
+		if fps.Point(s) != 60 || !fps.RapidOn(s) || fps.Rapid(s) != 15 {
+			t.Errorf("Platz %d: %d %t %v", s, fps.Point(s), fps.RapidOn(s), fps.Rapid(s))
+		}
+	}
+	if fps.Point(0) != 120 || fps.RapidOn(0) || fps.Effect() != mchose.EffectCustom || fps.KeyColor(34) != red || fps.KeyColor(77) != dimmed(red) || fps.KeyColor(38) != gold || fps.Brightness() != 100 {
+		t.Error("FPS", fps.Point(0), fps.RapidOn(0), fps.EffectName(), fps.KeyColor(34), fps.Brightness())
+	}
+	if keys, _ := All[0].Ace(base, Keys); keys.Set != base.Set {
+		t.Error("nur Tasten gewählt, Licht geändert")
+	}
+	// SOCD und Win-Sperre
+	copy(base.Map[0][3*14:], []byte{16, 0, 4})
+	copy(base.Map[0][3*34:], []byte{16, 0, 7})
+	on, err := base.WithSOCD(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := All[0].Ace(on, Default); err != nil || n.SOCD() || n.WinLock() {
+		t.Error("FPS lässt SOCD an", err)
+	}
+	if n, _ := All[0].Ace(on, Default&^SOCDOff|WinLock); !n.SOCD() || !n.WinLock() {
+		t.Error("+socd +win")
+	}
+	if n, _ := All[1].Ace(on, Default); !n.SOCD() {
+		t.Error("anderes Preset schaltet SOCD um")
+	}
+	night, _ := ByID("night")
+	if n, _ := night.Ace(fps, Default); n.Brightness() != 0 {
+		t.Error("Nacht leuchtet")
 	}
 }

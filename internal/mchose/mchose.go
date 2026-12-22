@@ -49,7 +49,7 @@ func Read() (State, error) {
 	defer one.Unlock()
 	var s State
 	var errs []error
-	if len(hidraw.All(aceVendor, aceProduct, aceMarker)) > 0 {
+	if BoardPresent() {
 		p, err := openBoard()
 		if err == nil {
 			s.Board, err = p.read()
@@ -78,6 +78,28 @@ func Read() (State, error) {
 		}
 	}
 	return s, errors.Join(errs...)
+}
+
+// BoardPresent: die Ace 68 GT ist angesteckt.
+func BoardPresent() bool { return len(hidraw.All(aceVendor, aceProduct, aceMarker)) > 0 }
+
+// ChangeBoard liest nur die Tastatur, rechnet mit fn und schreibt das Ergebnis.
+func ChangeBoard(fn func(Board) (Board, error)) error {
+	one.Lock()
+	defer one.Unlock()
+	p, err := openBoard()
+	if err != nil {
+		return wrap("Ace 68 GT", err)
+	}
+	defer p.port.Close()
+	base, err := p.read()
+	if err == nil {
+		var want Board
+		if want, err = fn(base); err == nil && want != base {
+			err = p.write(want, base)
+		}
+	}
+	return wrap("Ace 68 GT", err)
 }
 
 // Apply schreibt den Unterschied zwischen want und base.

@@ -98,7 +98,7 @@ func (s screen) render() string {
 	var b strings.Builder
 	// Kopf: Name links, Geraete rechts
 	name := s.zones.mark("start", s.acc.Bold(true).Render("GEAR")) + s.socdChip()
-	dev := s.devices()
+	dev := s.devices(s.W - ansi.StringWidth(name) - 4)
 	fill := s.W - ansi.StringWidth(name) - ansi.StringWidth(dev) - 3
 	b.WriteString(edge("╭─ ") + name + " " + edge(strings.Repeat("─", max(fill, 0))) + " " + dev + edge(" ╮") + "\n")
 
@@ -141,37 +141,75 @@ func (s screen) render() string {
 
 // socdChip ist der Schnellschalter, in jedem Bereich sichtbar.
 func (s screen) socdChip() string {
-	if s.kb == nil {
+	if s.kb == nil && !s.mc.HasBoard {
 		return ""
 	}
 	st, text := lipgloss.NewStyle().Foreground(lipgloss.Color("#b9bdc7")).Background(lipgloss.Color("#2b2e36")), " s SOCD aus "
-	if s.kb.SOCD(keyA, keyD) != keyboard.SOCDOff {
+	if s.socdOn() {
 		st, text = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#101014")).Background(lipgloss.Color("#ffc35a")), " s SOCD AN "
 	}
 	return "  " + s.zones.mark("socd", st.Render(text))
 }
 
-func (s screen) devices() string {
-	dot := func(on bool) string {
-		if on {
-			return good.Render("●")
+// devices nennt rechts oben, was gerade angeschlossen ist und antwortet. Wird
+// es eng, fallen erst die Akkubalken weg, dann die Prozente, dann ganze Namen.
+func (s screen) devices(room int) string {
+	if s.kb == nil && s.ms == nil && s.mc.Empty() {
+		if s.busy {
+			return dim.Render("lese …")
 		}
-		return alarm.Render("○")
+		return dim.Render("○ kein Gerät angeschlossen")
 	}
-	out := dot(s.kb != nil) + plain.Render(" RS6 Plus") + faint.Render("  ·  ") + dot(s.ms != nil) + plain.Render(" "+s.mouseName())
-	if s.ms != nil {
-		in := s.ms.info
-		st := good
-		if in.Battery <= 20 {
-			st = alarm
+	const bars, percent, names = 0, 1, 2
+	list := func(level int) []string {
+		var out []string
+		add := func(name string) { out = append(out, good.Render("●")+plain.Render(" "+name)) }
+		battery := func(n int, charging bool) {
+			st, l := good, ""
+			if n <= 20 {
+				st = alarm
+			}
+			if level == bars {
+				k := min(max((n+10)/20, 0), 5)
+				l = " " + st.Render(strings.Repeat("━", k)) + faint.Render(strings.Repeat("━", 5-k))
+			}
+			if level <= percent {
+				l += dim.Render(fmt.Sprintf(" %d%%", n))
+			}
+			if charging && level == bars {
+				l += good.Render(" lädt")
+			}
+			out[len(out)-1] += l
 		}
-		n := min(max((in.Battery+10)/20, 0), 5)
-		out += " " + st.Render(strings.Repeat("━", n)) + faint.Render(strings.Repeat("━", 5-n)) + dim.Render(fmt.Sprintf(" %d%%", in.Battery))
-		if in.Charging {
-			out += good.Render(" lädt")
+		if s.kb != nil {
+			add("RS6 Plus")
+		}
+		if s.mc.HasBoard {
+			add("Ace 68 GT")
+		}
+		if s.ms != nil {
+			add(s.mouseName())
+			battery(s.ms.info.Battery, s.ms.info.Charging)
+		}
+		for i := range s.mc.N {
+			add(s.mc.Mice[i].Name)
+			battery(s.mc.Mice[i].Battery, s.mc.Mice[i].Charging)
+		}
+		return out
+	}
+	sep := faint.Render("  ·  ")
+	for level := bars; level <= names; level++ {
+		if l := strings.Join(list(level), sep); ansi.StringWidth(l) <= room {
+			return l
 		}
 	}
-	return out
+	all := list(names)
+	for n := len(all) - 1; n > 0; n-- {
+		if l := strings.Join(all[:n], sep) + dim.Render(fmt.Sprintf("  +%d", len(all)-n)); ansi.StringWidth(l) <= room {
+			return l
+		}
+	}
+	return ansi.Truncate(all[0], max(room, 0), "…")
 }
 
 func (s screen) mouseName() string {
@@ -766,8 +804,12 @@ func (s screen) viewPresets() (string, string) {
 	at := min(s.Model.row, len(preset.All)-1)
 	p := preset.All[at]
 	top := ""
-	if s.H >= 27 && s.kb != nil {
-		look := p.Keyboard(s.kb.State, s.kb.limits, preset.Light)
+	if s.H >= 27 && (s.kb != nil || s.mc.HasBoard) {
+		var now kbState // die Ace hat dieselben Tasten
+		if s.kb != nil {
+			now = *s.kb
+		}
+		look := p.Keyboard(now.State, now.limits, preset.Light)
 		view := s
 		view.kb = &kbState{State: look}
 		view.picker = nil

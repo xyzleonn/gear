@@ -184,7 +184,7 @@ func (s Scene) Apply(setPods func(pods.Mode) error) (missing []string, err error
 	}
 	var errs []error
 	if p, ok := preset.ByID(s.Preset); ok {
-		e1, e2 := device.ApplyPreset(p, preset.Default)
+		_, e1, e2 := device.ApplyPreset(p, preset.Default)
 		if e1 != nil {
 			missing = append(missing, e1.Error())
 		}

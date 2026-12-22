@@ -64,7 +64,9 @@ type loadedMsg struct {
 	ms         *msState
 	kerr, merr error
 	mc         mchoseMsg
+	atk        string // Pfade beim Lesen
 }
+type atkMsg struct{}
 type mouseMsg struct {
 	ms  *msState
 	err error
@@ -122,6 +124,8 @@ type Model struct {
 	mc         mchose.State
 	mcSynced   mchose.State
 	mcPaths    string
+	mcTried    time.Time
+	atkPaths   string
 	mcerr      error
 	mcWASD     bool // MCHOSE: Ausloesung nur fuer WASD
 	profiles   []string
@@ -169,7 +173,7 @@ func (m Model) Init() tea.Cmd {
 func (m Model) reload() tea.Cmd { return func() tea.Msg { return m.load() } }
 
 func load() tea.Msg {
-	var r loadedMsg
+	r := loadedMsg{atk: atkPaths()}
 	r.kerr = device.Keyboard(func(k *keyboard.Keyboard) error {
 		var s kbState
 		var e [3]error
@@ -190,6 +194,30 @@ func load() tea.Msg {
 	r.ms, r.merr = ms.ms, ms.err
 	r.mc = loadMchose()
 	return r
+}
+
+func atkPaths() string {
+	return strings.Join(append(keyboard.Paths(), mouse.Paths()...), " ")
+}
+
+// idle: nichts laeuft, nichts wartet aufs Schreiben, kein Fenster ist offen.
+func (m Model) idle() bool {
+	return !m.busy && !m.modal() && !m.dirtyKb && !m.dirtyMs && !m.dirtyBd && !m.dirtyMc
+}
+
+// watchAtk meldet, wenn eine ATK-Tastatur oder ein Dongle an- oder abgesteckt wurde.
+func (m Model) watchAtk() tea.Cmd {
+	if !m.idle() {
+		return nil
+	}
+	old := m.atkPaths
+	return func() tea.Msg {
+		if atkPaths() == old {
+			return nil
+		}
+		time.Sleep(500 * time.Millisecond) // udev gibt den Zugriff kurz danach frei
+		return atkMsg{}
+	}
 }
 
 func loadMouse() mouseMsg {
@@ -268,7 +296,7 @@ func (m *Model) change(group string, fn func()) tea.Cmd {
 		m.say("Ändere …")
 	}
 	delay := 600 * time.Millisecond
-	if bd || kb && !ms && (old.kb.Light != m.kb.Light || old.kb.Pairs != m.kb.Pairs) {
+	if bd || mc && old.mc.Board.SOCD() != m.mc.Board.SOCD() || kb && !ms && (old.kb.Light != m.kb.Light || old.kb.Pairs != m.kb.Pairs) {
 		delay = 150 * time.Millisecond
 	}
 	return tea.Tick(delay, func(time.Time) tea.Msg { return flushMsg(n) })
@@ -365,7 +393,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		m.frame++
 	case loadedMsg:
 		m.kb, m.ms, m.kerr, m.merr = msg.kb, msg.ms, msg.kerr, msg.merr
-		m.board = msg.board
+		m.board, m.atkPaths = msg.board, msg.atk
 		m.synced, m.dirtyKb, m.dirtyMs, m.dirtyBd, m.dirtyMc = nil, false, false, false, false
 		m.gotMchose(msg.mc)
 		if m.board == nil && m.tab == tabBoard {
@@ -386,19 +414,25 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 			return m, tea.Quit
 		}
 		return m, m.retry()
+	case atkMsg:
+		if m.idle() {
+			m.busy = true
+			m.say(reading)
+			return m, m.reload()
+		}
 	case drivesTick:
+		// Die Geraete stehen in jedem Bereich oben rechts.
+		watch := tea.Batch(m.watchMchose(), m.watchAtk(), watchDrives())
 		if m.home || m.tab == tabDrives {
-			return m, tea.Batch(listDrives, listPods, m.watchMchose(), watchDrives())
+			return m, tea.Batch(listDrives, listPods, watch)
 		}
 		switch m.tab {
 		case tabPods, tabScenes:
-			return m, tea.Batch(listPods, watchDrives())
-		case tabMchose:
-			return m, tea.Batch(m.watchMchose(), watchDrives())
+			return m, tea.Batch(listPods, watch)
 		case tabOverview:
-			return m, tea.Batch(listDrives, listPods, readSystem, m.watchMchose(), watchDrives())
+			return m, tea.Batch(listDrives, listPods, readSystem, watch)
 		}
-		return m, watchDrives()
+		return m, watch
 	case mchoseMsg:
 		if !m.busy && !m.dirtyMc {
 			m.gotMchose(msg)
@@ -594,16 +628,31 @@ func (m *Model) open(tab int) {
 }
 
 func (m *Model) toggleSOCD() {
-	if m.kb == nil {
+	if m.kb == nil && !m.mc.HasBoard {
 		m.fail(errors.New("Tastatur nicht erreichbar"))
 		return
 	}
-	s, err := profile.ToggleSOCD(m.kb.State)
-	if err != nil {
-		m.fail(err)
-		return
+	on := !m.socdOn() // ist es irgendwo an, geht es ueberall aus
+	if m.kb != nil && on != (m.kb.SOCD(keyA, keyD) != keyboard.SOCDOff) {
+		s, err := profile.ToggleSOCD(m.kb.State)
+		if err != nil {
+			m.fail(err)
+			return
+		}
+		m.kb.State = s
 	}
-	m.kb.State = s
+	if m.mc.HasBoard {
+		b, err := m.mc.Board.WithSOCD(on)
+		if err != nil {
+			m.fail(fmt.Errorf("Ace 68 GT: %w", err))
+			return
+		}
+		m.mc.Board = b
+	}
+}
+
+func (m Model) socdOn() bool {
+	return m.kb != nil && m.kb.SOCD(keyA, keyD) != keyboard.SOCDOff || m.mc.HasBoard && m.mc.Board.SOCD()
 }
 
 func (m *Model) tabKey(s string) tea.Cmd {
@@ -1126,14 +1175,26 @@ func (m *Model) keyPresets(s string) {
 		if m.kb != nil {
 			m.kb.State = p.Keyboard(m.kb.State, m.kb.limits, m.parts)
 			m.theme = -1
+		}
+		if m.mc.HasBoard {
+			var b mchose.Board
+			if b, err = p.Ace(m.mc.Board, m.parts); err == nil {
+				m.mc.Board = b
+			}
 		} else if m.parts&(preset.Light|preset.Keys|preset.WinLock) != 0 {
-			missing = append(missing, "Tastatur")
+			if m.mcerr != nil && strings.Contains(m.mcerr.Error(), "Ace 68 GT") {
+				missing = append(missing, "Ace 68 GT")
+			} else if m.kb == nil {
+				missing = append(missing, "Tastatur")
+			}
 		}
 		if m.ms != nil {
 			var n mouse.Settings
-			if n, err = p.Mouse(m.ms.set, m.parts); err == nil {
+			var e error
+			if n, e = p.Mouse(m.ms.set, m.parts); e == nil {
 				m.ms.set = n
 			}
+			err = errors.Join(err, e)
 		} else if m.parts&(preset.Mouse|preset.DPI) != 0 {
 			missing = append(missing, "Maus")
 		}

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -23,13 +24,19 @@ type mchoseMsg struct {
 
 // watchMchose liest neu, wenn sich die angesteckten Geraete geaendert haben.
 func (m Model) watchMchose() tea.Cmd {
-	if m.busy || m.dirtyMc {
+	if m.busy || m.dirtyMc || m.modal() {
 		return nil
 	}
 	old := m.mcPaths
+	// Funkmaus war aus: ab und zu nachsehen, ob sie inzwischen wach ist
+	again := errors.Is(m.mcerr, mchose.ErrAsleep) && time.Since(m.mcTried) > 10*time.Second
 	return func() tea.Msg {
-		if mchose.Paths() == old {
-			return nil
+		if p := mchose.Paths(); p == old {
+			if !again {
+				return nil
+			}
+		} else if p != "" {
+			time.Sleep(500 * time.Millisecond) // udev gibt den Zugriff kurz danach frei
 		}
 		return loadMchose()
 	}
@@ -42,16 +49,31 @@ func loadMchose() mchoseMsg {
 }
 
 func (m *Model) gotMchose(msg mchoseMsg) {
-	m.mcPaths, m.mcerr = msg.paths, msg.err
+	same := m.mcPaths == msg.paths && sameSlots(m.mc, msg.state)
+	m.mcPaths, m.mcerr, m.mcTried = msg.paths, msg.err, time.Now()
 	m.mc, m.mcSynced = msg.state, msg.state
-	// alte Staende gehoeren zu anderen Geraeten
-	m.undo = slices.Clone(m.undo)
-	for i := range m.undo {
-		m.undo[i].mc = msg.state
+	if !same { // alte Staende gehoeren zu anderen Geraeten oder Speicherplaetzen
+		m.undo = slices.Clone(m.undo)
+		for i := range m.undo {
+			m.undo[i].mc = msg.state
+		}
 	}
 	if m.tab == tabMchose {
 		m.row = min(m.row, max(len(m.mcRows())-1, 0))
 	}
+}
+
+// sameSlots: gleiche Geraete auf denselben Speicherplaetzen.
+func sameSlots(a, b mchose.State) bool {
+	if a.HasBoard != b.HasBoard || a.Board.Profile != b.Board.Profile || a.N != b.N {
+		return false
+	}
+	for i := range a.N {
+		if a.Mice[i].Path != b.Mice[i].Path || a.Mice[i].Set[0] != b.Mice[i].Set[0] {
+			return false
+		}
+	}
+	return true
 }
 
 type mcRow struct {
@@ -59,7 +81,7 @@ type mcRow struct {
 	mice int // Nummer der Maus
 }
 
-var aceRows = []string{"effekt", "farbe", "helligkeit", "tempo", "auswahl", "punkt", "rapid", "weg", "rate"}
+var aceRows = []string{"effekt", "farbe", "helligkeit", "tempo", "auswahl", "punkt", "rapid", "weg", "rate", "win"}
 
 func (m Model) mcRows() []mcRow {
 	var out []mcRow
@@ -215,6 +237,8 @@ func (m *Model) keyMchose(s string) {
 		if d != 0 {
 			err = keep(b.WithRate(next(mchose.BoardRates, b.Rate(), d)))
 		}
+	case "win":
+		*b = b.WithWinLock(!b.WinLock())
 	case "stufe":
 		if d != 0 {
 			n, e := ms.WithActive(min(max(ms.Active()+one(d), 0), ms.Set.Stages()-1))
@@ -292,7 +316,7 @@ func (s screen) viewMchose() (string, string) {
 		case "helligkeit":
 			add("Helligkeit", s.bar(i, b.Brightness(), 100, 20, false))
 		case "tempo":
-			add("Tempo", s.arrows(i, fmt.Sprintf("%d von 5", b.Speed()+1))+unused(b.Effect() != 3 && b.Effect() != 2))
+			add("Tempo", s.arrows(i, fmt.Sprintf("%d von 5", b.Speed()+1))+unused(b.Effect() != 3 && b.Effect() != 2 && b.Effect() != mchose.EffectCustom))
 		case "auswahl":
 			name := "alle Tasten"
 			if s.mcWASD {
@@ -312,6 +336,8 @@ func (s screen) viewMchose() (string, string) {
 			add("RT-Weg", s.arrows(i, fmt.Sprintf("%.2f mm", usual(at, b.Rapid)/100))+mixed(b.Rapid))
 		case "rate":
 			add("Abtastrate", s.arrows(i, fmt.Sprintf("%d Hz", b.Rate())))
+		case "win":
+			add("Win-Sperre", s.toggle(b.WinLock()))
 		case "stufe":
 			gap()
 			akku := fmt.Sprintf("  Akku %d %%", ms.Battery)

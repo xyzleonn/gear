@@ -36,6 +36,9 @@ type Keyboard struct {
 	pause func(time.Duration)
 }
 
+// Paths nennt die angesteckten Tastaturen, um Aenderungen zu bemerken.
+func Paths() []string { return hidraw.All(Vendor, Product, marker) }
+
 func Open() (*Keyboard, error) {
 	path, err := hidraw.Find(Vendor, Product, marker)
 	if err != nil {

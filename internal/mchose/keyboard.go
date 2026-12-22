@@ -1,6 +1,7 @@
 package mchose
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"slices"
@@ -17,18 +18,26 @@ const (
 	cmdProfile  = 0x04
 	cmdSettings = 0x05
 	cmdKeys     = 0xa0
+	cmdMap      = 0x08 // Belegung
+	cmdPairs    = 0xa4 // was SOCD-Tasten senden
+	cmdColors   = 0x0a
 	slots       = 128
+	layers      = 4
 )
+
+// EffectCustom zeigt die Farben der einzelnen Tasten.
+const EffectCustom = 0
 
 // Usage Page 1, Usage 0
 var aceMarker = []byte{0x05, 0x01, 0x09, 0x00, 0xa1, 0x01}
 
-// Effects: 0 (eigene Farben) und 23 fehlen, gear kann sie nicht einstellen.
+// Effects: 23 fehlt, gear kann ihn nicht einstellen.
 var Effects = []struct {
 	ID    byte
 	Name  string
 	Color bool
 }{
+	{EffectCustom, "Eigene Tastenfarben", false},
 	{3, "Dauerhaft", true}, {4, "Atmen", true}, {1, "Farbkreis", false}, {2, "Farbverlauf", true},
 	{5, "Disco", false}, {6, "Welle quer", true}, {7, "Welle hoch", true}, {8, "Aus der Mitte", true},
 	{9, "Sternenlicht", true}, {10, "Wirbel", true}, {11, "Auf und ab", true}, {12, "Abprallen", true},
@@ -52,8 +61,26 @@ var Keys = func() []int {
 	return out
 }()
 
-// WASD liegt auf diesen Plaetzen.
-var WASD = []int{22, 14, 21, 28}
+// order sind dieselben Plaetze in der Reihenfolge von keyboard.Layout, aus der
+// am Geraet gelesenen Belegung. Beide Tastaturen haben dieselben 68 Tasten.
+var order = [][]int{
+	{0, 10, 20, 30, 40, 50, 60, 70, 1, 11, 21, 31, 41, 51, 63},
+	{2, 12, 22, 32, 42, 52, 62, 72, 3, 13, 23, 33, 43, 53, 71},
+	{4, 14, 24, 34, 44, 54, 64, 74, 5, 15, 25, 35, 45, 55},
+	{6, 26, 36, 46, 56, 66, 76, 7, 17, 27, 37, 47, 57, 65},
+	{8, 18, 28, 38, 48, 58, 68, 78, 67, 77},
+}
+
+// Slot ist der Platz der Taste auf der Ace 68 GT.
+func Slot(k keyboard.Key) (int, bool) {
+	i := slices.Index(keyboard.Layout[k.Row], k)
+	if i < 0 || i >= len(order[k.Row]) {
+		return 0, false
+	}
+	return order[k.Row][i], true
+}
+
+var WASD = []int{order[1][2], order[2][1], order[2][2], order[2][3]}
 
 const (
 	MinPoint, MaxPoint = 10, 330 // Hundertstel Millimeter
@@ -65,6 +92,9 @@ type Board struct {
 	Profile byte
 	Set     [64]byte
 	Keys    [slots * 8]byte
+	Map     [layers][slots * 3]byte
+	Pairs   [pairCount * 6]byte
+	Colors  [slots * 3]byte
 }
 
 func (b Board) Effect() byte        { return b.Set[8] }
@@ -176,9 +206,18 @@ func (p boardPort) send(cmd byte, off, n int, data []byte) ([]byte, error) {
 	for _, x := range f[5:] {
 		f[4] += x
 	}
-	r, err := p.port.Exchange(f, time.Second, func(b []byte) bool {
-		return len(b) >= 64 && b[0] == 0xaa && b[1] == cmd && b[5] == f[6] && b[6] == f[7] && b[4] <= f[5]
-	})
+	// Ist nebenher die MCHOSE-Software offen, laesst die Tastatur Befehle
+	// fallen. Alle hier duerfen doppelt ankommen, also nochmal fragen.
+	var r []byte
+	var err error
+	for range 5 {
+		r, err = p.port.Exchange(f, 300*time.Millisecond, func(b []byte) bool {
+			return len(b) >= 64 && b[0] == 0xaa && b[1] == cmd && b[5] == f[6] && b[6] == f[7] && b[4] <= f[5]
+		})
+		if !errors.Is(err, hidraw.ErrTimeout) {
+			break
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -239,7 +278,26 @@ func (p boardPort) read() (Board, error) {
 			return b, errors.New("Tasten haben einen unbekannten Aufbau")
 		}
 	}
-	return b, nil
+	for l := range b.Map {
+		if err := p.readBlock(cmdMap, mapAt(b.Profile, l), b.Map[l][:]); err != nil {
+			return b, err
+		}
+	}
+	if err := p.readBlock(cmdPairs, 256*int(b.Profile), b.Pairs[:]); err != nil {
+		return b, err
+	}
+	return b, p.readBlock(cmdColors, 512*int(b.Profile), b.Colors[:])
+}
+
+func mapAt(profile byte, layer int) int { return 512 * (layers*int(profile) + layer) }
+
+// merge uebernimmt nach dst, was want gegenueber base aendert.
+func merge(dst, want, base []byte) {
+	for i := range want {
+		if want[i] != base[i] {
+			dst[i] = want[i]
+		}
+	}
 }
 
 func (p boardPort) write(want, base Board) error {
@@ -251,20 +309,43 @@ func (p boardPort) write(want, base Board) error {
 		return errors.New("die Tastatur steht inzwischen auf einem anderen Speicherplatz, nichts geschrieben")
 	}
 	next := now
-	for i := range want.Set {
-		if want.Set[i] != base.Set[i] {
-			next.Set[i] = want.Set[i]
+	merge(next.Set[:], want.Set[:], base.Set[:])
+	merge(next.Keys[:], want.Keys[:], base.Keys[:])
+	merge(next.Colors[:], want.Colors[:], base.Colors[:])
+	if want.Map != base.Map || want.Pairs != base.Pairs {
+		if now.Map != base.Map || now.Pairs != base.Pairs {
+			return errors.New("die Belegung wurde inzwischen woanders geändert, nichts geschrieben")
 		}
+		next.Map, next.Pairs = want.Map, want.Pairs
 	}
-	for i := range want.Keys {
-		if want.Keys[i] != base.Keys[i] {
-			next.Keys[i] = want.Keys[i]
-		}
+	// Farben vor dem Effekt, der sie zeigt
+	if err := p.writeBlock(cmdColors, 512*int(now.Profile), next.Colors[:], now.Colors[:], 3); err != nil {
+		return err
 	}
 	if err := p.writeBlock(cmdSettings, 64*int(now.Profile), next.Set[:], now.Set[:], 1); err != nil {
 		return err
 	}
 	if err := p.writeBlock(cmdKeys, slots*8*int(now.Profile), next.Keys[:], now.Keys[:], 8); err != nil {
+		return err
+	}
+	// Erst neue Paare, dann die Belegung, dann alte Paare leeren: so zeigt nie
+	// eine Taste auf einen leeren Eintrag.
+	both := now.Pairs
+	for i := 0; i < len(both); i += 6 {
+		if e := next.Pairs[i : i+6]; !bytes.Equal(e, make([]byte, 6)) {
+			copy(both[i:], e)
+		}
+	}
+	at := 256 * int(now.Profile)
+	if err := p.writeBlock(cmdPairs, at, both[:], now.Pairs[:], 6); err != nil {
+		return err
+	}
+	for l := range next.Map {
+		if err := p.writeBlock(cmdMap, mapAt(now.Profile, l), next.Map[l][:], now.Map[l][:], 3); err != nil {
+			return err
+		}
+	}
+	if err := p.writeBlock(cmdPairs, at, next.Pairs[:], both[:], 6); err != nil {
 		return err
 	}
 	got, err := p.read()

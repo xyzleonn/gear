@@ -34,6 +34,9 @@ type exchanger interface {
 
 type Mouse struct{ port exchanger }
 
+// Paths nennt die angesteckten Dongles, um Aenderungen zu bemerken.
+func Paths() []string { return hidraw.All(Vendor, Product, marker) }
+
 func Open() (*Mouse, error) {
 	path, err := hidraw.Find(Vendor, Product, marker)
 	if err != nil {

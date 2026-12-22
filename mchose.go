@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"gear/internal/device"
 	"gear/internal/keyboard"
 	"gear/internal/mchose"
 )
@@ -15,8 +16,8 @@ func mchoseStatus() error {
 	if s.HasBoard {
 		b := s.Board
 		w := mchose.WASD[0]
-		fmt.Printf("Tastatur MCHOSE Ace 68 GT, Speicherplatz %d\n  %s: %s, %d %%\n  W: Auslösepunkt %.2f mm, Rapid Trigger %t, %.2f mm\n  %d Hz\n",
-			b.Profile+1, b.EffectName(), b.Color(), b.Brightness(), float64(b.Point(w))/100, b.RapidOn(w), b.Rapid(w)/100, b.Rate())
+		fmt.Printf("Tastatur MCHOSE Ace 68 GT, Speicherplatz %d\n  %s: %s, %d %%\n  W: Auslösepunkt %.2f mm, Rapid Trigger %t, %.2f mm\n  %d Hz, SOCD %t, Win-Sperre %t\n",
+			b.Profile+1, b.EffectName(), b.Color(), b.Brightness(), float64(b.Point(w))/100, b.RapidOn(w), b.Rapid(w)/100, b.Rate(), b.SOCD(), b.WinLock())
 	}
 	for i := range s.N {
 		m := s.Mice[i]
@@ -47,6 +48,33 @@ func mchoseCmd(a []string) error {
 		return errors.Join(err, rerr)
 	}
 	return mchose.Apply(s, base)
+}
+
+// anySOCD: SOCD ist an einer der beiden Tastaturen an.
+func anySOCD() (bool, error) {
+	on := false
+	err := device.Keyboard(func(k *keyboard.Keyboard) error {
+		s, err := k.PairState()
+		on = s.SOCD(keyboard.KeyA, keyboard.KeyD) != keyboard.SOCDOff
+		return err
+	})
+	return on, errors.Join(err, mchose.ChangeBoard(func(b mchose.Board) (mchose.Board, error) {
+		on = on || b.SOCD()
+		return b, nil
+	}))
+}
+
+// aceSOCD rechnet den Aufruf von gear socd fuer die Ace aus.
+func aceSOCD(b mchose.Board, arg string) (mchose.Board, error) {
+	switch arg {
+	case "":
+		return b, nil
+	case "toggle":
+		return b.WithSOCD(!b.SOCD())
+	case "on", "off":
+		return b.WithSOCD(arg == "on")
+	}
+	return b, errors.New("den SOCD-Modus der Ace gibt es nur in der MCHOSE-Software, hier gehen on, off und toggle")
 }
 
 func hundredths(v string) (int, error) {
@@ -129,6 +157,11 @@ func mchoseChange(s mchose.State, a []string) (mchose.State, error) {
 		if n, err = hundredths(a[1]); err == nil {
 			b, err = b.WithRapid(at, n)
 			b = b.WithRapidOn(at, true)
+		}
+	case a[0] == "winlock" && len(a) == 2:
+		var on bool
+		if on, err = onOff(a[1]); err == nil {
+			b = b.WithWinLock(on)
 		}
 	case a[0] == "rate" && len(a) == 2:
 		var n int

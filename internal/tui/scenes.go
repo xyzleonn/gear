@@ -129,7 +129,7 @@ func (m *Model) keyScenes(s string) tea.Cmd {
 			return m.saveScenes(func(f *scene.File) { f.Scenes = slices.Delete(f.Scenes, i, i+1) })
 		}}
 	case "enter":
-		if m.busy || m.dirtyKb || m.dirtyMs || m.dirtyBd {
+		if m.busy || m.dirtyKb || m.dirtyMs || m.dirtyBd || m.dirtyMc {
 			m.say("Einen Moment, bin noch beschäftigt …")
 			return nil
 		}

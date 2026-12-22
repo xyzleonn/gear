@@ -16,6 +16,7 @@ import (
 	"gear/internal/device"
 	"gear/internal/drives"
 	"gear/internal/keyboard"
+	"gear/internal/mchose"
 	"gear/internal/mouse"
 	"gear/internal/pods"
 	"gear/internal/preset"
@@ -46,6 +47,7 @@ gear mchose light color HEX | brightness 0-100 | effect NAME
 gear mchose point MM [wasd]  Auslösepunkt, 0.10 bis 3.30
 gear mchose rapid MM|on|off [wasd]   Rapid Trigger, 0.02 bis 3.30
 gear mchose rate HZ          Tastatur, 1000 bis 8000
+gear mchose winlock on|off
 gear mchose a7|l7 dpi WERT | stage NR | rate HZ
 gear drives                  USB-Sticks und Speicherkarten
 gear drives mount|eject NAME   Name, Label oder z. B. sdb1
@@ -60,7 +62,7 @@ gear mouse button 2-6 NAME   ohne Name: Liste
 gear keyboard winlock on|off
 gear keyboard deadzone OBEN UNTEN  in mm, 0 bis 0.5
 gear socd toggle [--notify]  A + D schnell an/aus, z. B. als Hotkey
-gear socd [off|last|a|d|neutral]   ohne Angabe: Stand
+gear socd [on|off|last|a|d|neutral]   ohne Angabe: Stand; Ace 68 GT nur on|off
 gear keyboard rate HZ        1000 bis 8000, Tastatur startet kurz neu
 gear theme [NAME]            Farbthema (ohne Name: Liste)
 gear preset [ID] [+dpi] [+win] [+socd]  ohne ID: Liste, +socd lässt SOCD an
@@ -285,28 +287,63 @@ func setSOCD(a []string, notify bool) error {
 			return s.WithSOCD(keyboard.KeyA, keyboard.KeyD, socdModes[i].mode)
 		}
 	}
-	return device.Keyboard(func(k *keyboard.Keyboard) error {
-		base, err := k.PairState()
-		if err != nil {
-			return err
+	say := func(who, mode string) {
+		fmt.Printf("SOCD A + D, %s: %s\n", who, mode)
+		if notify {
+			_ = exec.Command("notify-send", "-a", "gear", "-t", "1500", "SOCD A + D", mode).Run()
 		}
-		s, err := change(base)
-		if err != nil {
-			return err
-		}
-		if s, _, err = k.Apply(s, base); err != nil {
-			return err
-		}
-		for _, m := range socdModes {
-			if m.mode == s.SOCD(keyboard.KeyA, keyboard.KeyD) {
-				fmt.Println("SOCD A + D:", m.name)
-				if notify {
-					_ = exec.Command("notify-send", "-a", "gear", "-t", "1500", "SOCD A + D", m.name).Run()
+	}
+	rs := func() error {
+		return device.Keyboard(func(k *keyboard.Keyboard) error {
+			base, err := k.PairState()
+			if err != nil {
+				return err
+			}
+			s, err := change(base)
+			if err != nil {
+				return err
+			}
+			if s, _, err = k.Apply(s, base); err != nil {
+				return err
+			}
+			for _, m := range socdModes {
+				if m.mode == s.SOCD(keyboard.KeyA, keyboard.KeyD) {
+					say("RS6 Plus", m.name)
 				}
 			}
+			return nil
+		})
+	}
+	if !mchose.BoardPresent() {
+		return rs()
+	}
+	arg := ""
+	if len(a) == 1 {
+		arg = strings.ToLower(a[0])
+	}
+	both := len(keyboard.Paths()) > 0
+	if both && arg == "toggle" { // ist es irgendwo an, geht es ueberall aus
+		on, err := anySOCD()
+		if err != nil {
+			return err
 		}
-		return nil
+		arg = map[bool]string{true: "off", false: "on"}[on]
+		return setSOCD([]string{arg}, notify)
+	}
+	var e1 error
+	if both {
+		e1 = rs()
+	}
+	on := false
+	e2 := mchose.ChangeBoard(func(b mchose.Board) (mchose.Board, error) {
+		n, err := aceSOCD(b, arg)
+		on = n.SOCD()
+		return n, err
 	})
+	if e2 == nil {
+		say("Ace 68 GT", map[bool]string{true: "an", false: "aus"}[on])
+	}
+	return errors.Join(e1, e2)
 }
 
 func applyPreset(a []string) error {
@@ -327,9 +364,9 @@ func applyPreset(a []string) error {
 			return fmt.Errorf("%q unbekannt, möglich sind +dpi, +win und +socd", x)
 		}
 	}
-	e1, e2 := device.ApplyPreset(p, parts)
-	if e1 == nil {
-		fmt.Println("Tastatur:", p.Name)
+	done, e1, e2 := device.ApplyPreset(p, parts)
+	for _, k := range done {
+		fmt.Printf("Tastatur %s: %s\n", k, p.Name)
 	}
 	if e2 == nil {
 		fmt.Println("Maus:", p.Name)

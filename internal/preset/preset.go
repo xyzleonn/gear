@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"gear/internal/keyboard"
+	"gear/internal/mchose"
 	"gear/internal/mouse"
 )
 
@@ -186,6 +187,59 @@ func (p Preset) Keyboard(s keyboard.State, lim keyboard.Limits, parts Part) keyb
 		s.Extra = s.Extra.WithWinLock(p.winLock)
 	}
 	return s.KeepLocked(base)
+}
+
+// Ace wendet die gewaehlten Teile auf die Ace 68 GT an.
+func (p Preset) Ace(b mchose.Board, parts Part) (mchose.Board, error) {
+	if parts&SOCDOff != 0 && p.noSOCD {
+		var err error
+		if b, err = b.WithSOCD(false); err != nil {
+			return b, err
+		}
+	}
+	if parts&WinLock != 0 {
+		b = b.WithWinLock(p.winLock)
+	}
+	if parts&Light != 0 {
+		if p.look.off {
+			b = b.WithBrightness(0)
+		} else {
+			color := func(c keyboard.RGB) func(keyboard.Key) {
+				return func(k keyboard.Key) {
+					if s, ok := mchose.Slot(k); ok {
+						b = b.WithKeyColor(s, c)
+					}
+				}
+			}
+			for _, row := range keyboard.Layout {
+				for _, k := range row {
+					color(p.look.base)(k)
+				}
+			}
+			each(p.look.secondKeys, color(p.look.second))
+			each(p.look.mainKeys, color(p.look.main))
+			b = b.WithEffect(mchose.EffectCustom).WithBrightness(int(p.look.brightness))
+		}
+	}
+	if parts&Keys == 0 {
+		return b, nil
+	}
+	b = b.WithRapidOn(mchose.Keys, false)
+	b, err := b.WithPoint(mchose.Keys, int(p.travel)/10) // Tausendstel in Hundertstel
+	if err != nil || p.fastKeys == "" {
+		return b, err
+	}
+	var fast []int
+	each(p.fastKeys, func(k keyboard.Key) {
+		if s, ok := mchose.Slot(k); ok {
+			fast = append(fast, s)
+		}
+	})
+	if b, err = b.WithPoint(fast, int(p.fastTravel)/10); err != nil || p.rapid == 0 {
+		return b, err
+	}
+	b, err = b.WithRapid(fast, int(p.rapid)/10)
+	return b.WithRapidOn(fast, true), err
 }
 
 // Mouse wendet die Mauswerte an; DPI aendert nur die aktive Stufe.

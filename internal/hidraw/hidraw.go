@@ -16,6 +16,9 @@ import (
 // ErrTimeout: das Geraet hat nicht rechtzeitig passend geantwortet.
 var ErrTimeout = errors.New("keine passende Antwort vom Gerät")
 
+// ErrNotFound: das Geraet ist nicht angesteckt.
+var ErrNotFound = errors.New("nicht gefunden")
+
 // Find liefert den Geraetepfad, dessen USB-ID passt und dessen
 // Report-Descriptor die Bytefolge marker enthaelt.
 func Find(vendor, product uint16, marker []byte) (string, error) {
@@ -28,7 +31,7 @@ func findIn(root string, vendor, product uint16, marker []byte) (string, error) 
 		return "", err
 	}
 	if len(all) == 0 {
-		return "", fmt.Errorf("Gerät %04x:%04x nicht gefunden", vendor, product)
+		return "", fmt.Errorf("Gerät %04x:%04x %w", vendor, product, ErrNotFound)
 	}
 	return all[0], nil
 }

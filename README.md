@@ -46,7 +46,7 @@ Die Bilder zeigen Beispielwerte.
 - **Belegung** der Tastatur ändern, auch auf der Fn-Ebene
 - **Maus:** DPI-Stufen, Abtastrate, Lift-off, Entprellzeit, Schlafzeit, Motion Sync und Tasten
 - **SOCD** für A und D mit einer Taste an oder aus
-- **12 Presets** für Spiele, Schreiben, Programmieren und mehr. DPI und Win-Sperre bleiben dabei, wie sie sind,
+- **12 Presets** für Spiele, Schreiben, Programmieren und mehr, für jede angesteckte Tastatur. DPI und Win-Sperre bleiben dabei, wie sie sind,
   außer du willst es anders
 - **PC-Licht** am ASUS-Mainboard, auf Wunsch in der Akzentfarbe des Wallpapers
 - **AirPods** verbinden, Akku ansehen und Geräuschmodus wechseln
@@ -59,7 +59,7 @@ Die Bilder zeigen Beispielwerte.
 |---|---|
 | ATK RS6 Plus (`373b:120f`) | alles für die Tastatur |
 | ATK Fierce X am 8K-Dongle (`373b:101b`) | alles für die Maus |
-| MCHOSE Ace 68 GT | Licht, Auslösepunkt, Rapid Trigger, Abtastrate |
+| MCHOSE Ace 68 GT | Licht, Auslösepunkt, Rapid Trigger, Abtastrate, SOCD, Win-Sperre, Presets |
 | MCHOSE A7 V2 Ultra und L7 Pro | Akku, DPI, Abtastrate |
 | ASUS-Mainboard mit Aura (`0b05:1939`) | Farbe, Effekt, Helligkeit |
 | AirPods | Verbindung, Akku, Geräuschmodus |
@@ -123,7 +123,7 @@ Mausklicks gehen überall. Änderungen gehen sofort an die Geräte und bleiben d
 ## SOCD in CS2
 
 **In CS2 ist SOCD auf offiziellen Servern verboten.** Das Preset `fps` schaltet es deshalb aus, mit `+socd`
-bleibt es an. Solange es an ist, sperrt die Tastatur Auslösepunkt und Rapid Trigger von A und D.
+bleibt es an. Solange es an ist, sperrt die RS6 Plus Auslösepunkt und Rapid Trigger von A und D.
 
 ## Dateien
 
@@ -133,7 +133,8 @@ wird beim ersten Start kopiert.
 ## Grenzen
 
 - Firmware-Updates, Bootloader und Werksreset sind absichtlich nicht dabei.
-- Szenen, Presets, Profile und `gear backup` umfassen die MCHOSE-Geräte noch nicht.
+- An der Ace 68 GT schaltet gear SOCD für A und D nur an und aus. Der Modus kommt aus der MCHOSE-Software.
+- Die MCHOSE-Mäuse sind bei Presets und Szenen nicht dabei, Profile und `gear backup` umfassen kein MCHOSE-Gerät.
 - Bei MCHOSE wird nur der aktive Speicherplatz geändert, danach liest gear zur Kontrolle zurück.
 - An USB 3 schaltet Linux die Ace 68 GT ohne die udev-Regel ab, weil sie 2000 mA anmeldet.
 - Die Akzentfarbe kommt aus meinen eigenen Desktop-Configs (`~/.local/state/rice/colors.json`).
@@ -144,6 +145,7 @@ wird beim ersten Start kopiert.
 go test ./...                                    # ohne Geräte
 go test -tags hardware -v .                      # an RS6 Plus und Fierce X
 go test -tags hardware -v ./internal/mchose      # an MCHOSE-Geräten
+go test -tags hardware -v -run Hardware ./internal/preset   # Preset an der Ace 68 GT
 ```
 
 Die Tests am Gerät stellen danach alles zurück. Die RS6 Plus startet dabei zweimal neu.

@@ -175,12 +175,18 @@ type fakeBoard struct {
 	mem     map[byte][]byte
 	profile byte
 	writes  []byte
+	calls   int
+	lose    int // jeder wievielte Befehl verloren geht, 0: keiner
 }
 
 func (f *fakeBoard) Close() error { return nil }
 func (f *fakeBoard) Exchange(out []byte, _ time.Duration, match func([]byte) bool) ([]byte, error) {
 	if len(out) != 65 || out[0] != 0 || out[1] != 0x55 {
 		panic("Rahmen")
+	}
+	f.calls++
+	if f.lose > 0 && f.calls%f.lose == 0 {
+		return nil, hidraw.ErrTimeout
 	}
 	r := slices.Clone(out[1:])
 	var sum byte
@@ -195,9 +201,9 @@ func (f *fakeBoard) Exchange(out []byte, _ time.Duration, match func([]byte) boo
 	switch cmd := r[1]; cmd {
 	case cmdProfile:
 		copy(r[8:], []byte{f.profile, 3})
-	case cmdSettings, cmdKeys:
+	case cmdSettings, cmdKeys, cmdMap, cmdPairs, cmdColors:
 		copy(r[8:8+n], f.mem[cmd][off:])
-	case cmdSettings + 1, cmdKeys + 1:
+	case cmdSettings + 1, cmdKeys + 1, cmdMap + 1, cmdPairs + 1, cmdColors + 1:
 		f.writes = append(f.writes, cmd)
 		if n != 56 {
 			panic("Schreiben immer 56 Byte")
@@ -213,7 +219,8 @@ func (f *fakeBoard) Exchange(out []byte, _ time.Duration, match func([]byte) boo
 }
 
 func ace(t *testing.T) *fakeBoard {
-	f := &fakeBoard{mem: map[byte][]byte{cmdSettings: make([]byte, 192), cmdKeys: make([]byte, 3072)}, profile: 1}
+	f := &fakeBoard{mem: map[byte][]byte{cmdSettings: make([]byte, 192), cmdKeys: make([]byte, 3072),
+		cmdMap: make([]byte, 6144), cmdPairs: make([]byte, 768), cmdColors: make([]byte, 1536)}, profile: 1}
 	copy(f.mem[cmdSettings][64:], raw(t, aceConfig))
 	for i := range slots {
 		k := "a00095001d1e1d1e"
@@ -225,7 +232,112 @@ func ace(t *testing.T) *fakeBoard {
 		}
 		copy(f.mem[cmdKeys][1024+8*i:], raw(t, k))
 	}
+	copy(f.mem[cmdMap][2048+3*14:], []byte{16, 0, 4})
+	copy(f.mem[cmdMap][2048+3*34:], []byte{16, 0, 7})
 	return f
+}
+
+func TestBoardSOCD(t *testing.T) {
+	f := ace(t)
+	p := boardPort{f}
+	// Eintrag 0 gehoert einer anderen Sondertaste (MT auf Ebene 1)
+	copy(f.mem[cmdMap][2048+512+3*50:], []byte{typeMT, 0, 0})
+	copy(f.mem[cmdPairs][256:], []byte{16, 0, 9, 16, 1, 0})
+	old, err := p.read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := slices.Clone(f.mem[cmdMap])
+	on, err := old.WithSOCD(true)
+	if err != nil || !on.SOCD() || old.SOCD() {
+		t.Fatal(err)
+	}
+	if err := p.write(on, old); err != nil {
+		t.Fatal(err)
+	}
+	m := f.mem[cmdMap][2048:]
+	if !slices.Equal(m[42:45], []byte{148, 1, 34}) || !slices.Equal(m[102:105], []byte{148, 2, 14}) ||
+		!slices.Equal(f.mem[cmdPairs][256:274], []byte{16, 0, 9, 16, 1, 0, 16, 0, 4, 16, 0, 7, 16, 0, 7, 16, 0, 4}) {
+		t.Errorf("% x\n% x", m[42:105], f.mem[cmdPairs][256:274])
+	}
+	off, err := on.WithSOCD(false)
+	if err != nil || off != old {
+		t.Fatal("Ausschalten stellt nicht den alten Stand her", err)
+	}
+	f.writes = nil
+	if err := p.write(off, on); err != nil || !slices.Equal(before, f.mem[cmdMap]) {
+		t.Error("nicht zurückgeschrieben", err)
+	}
+	if f.writes[0] != cmdMap+1 { // sonst zeigt A kurz auf einen leeren Eintrag
+		t.Errorf("Reihenfolge % x", f.writes)
+	}
+	// inzwischen in der MCHOSE-Software geaendert
+	f.mem[cmdMap][2048] = 99
+	if err := p.write(on, old); err == nil {
+		t.Error("fremde Änderung überschrieben")
+	}
+	x := old
+	x.Map[0][3*slotA+2] = 5 // A sendet B
+	if n, err := x.WithSOCD(true); err == nil || n != x {
+		t.Error("andere Belegung überschrieben")
+	}
+	bad := on
+	bad.Pairs = [pairCount * 6]byte{}
+	if n, err := bad.WithSOCD(false); err == nil || n != bad {
+		t.Error("A ohne Buchstaben gelassen")
+	}
+}
+
+// So hat die MCHOSE-Software SOCD am Geraet gespeichert.
+func TestBoardSOCDFromSoftware(t *testing.T) {
+	var b Board
+	copy(b.Map[0][42:], []byte{0x94, 0, 0x22})
+	copy(b.Map[0][102:], []byte{0x94, 1, 0x0e})
+	copy(b.Pairs[:], []byte{0x10, 0, 4, 0x10, 0, 7, 0x10, 0, 7, 0x10, 0, 4})
+	off, err := b.WithSOCD(false)
+	if err != nil || off.SOCD() || *off.action(14) != plainA || *off.action(34) != plainD || off.Pairs != (Board{}).Pairs {
+		t.Fatal(err)
+	}
+	if on, err := off.WithSOCD(true); err != nil || on != b {
+		t.Error("gear speichert SOCD anders als die Software", err)
+	}
+}
+
+func TestBoardLostReplies(t *testing.T) {
+	f := ace(t)
+	f.lose = 3
+	p := boardPort{f}
+	b, err := p.read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, _ := b.WithSOCD(true)
+	if err := p.write(n, b); err != nil {
+		t.Error(err)
+	}
+	f.lose = 1
+	if _, err := p.read(); err == nil {
+		t.Error("stumme Tastatur nicht gemeldet")
+	}
+}
+
+func TestBoardWinLockAndColors(t *testing.T) {
+	f := ace(t)
+	p := boardPort{f}
+	b, _ := p.read()
+	n := b.WithWinLock(true).WithKeyColor(38, keyboard.RGB{1, 2, 3}).WithEffect(EffectCustom)
+	if err := p.write(n, b); err != nil {
+		t.Fatal(err)
+	}
+	g, _ := p.read()
+	if !g.WinLock() || g.WithWinLock(false).Set[6] != b.Set[6] || g.KeyColor(85) != (keyboard.RGB{1, 2, 3}) || g.EffectName() != "Eigene Tastenfarben" {
+		t.Error("falsch geschrieben")
+	}
+	for i, x := range f.mem[cmdColors] {
+		if x != 0 && i < 512 {
+			t.Fatal("anderer Speicherplatz gefärbt")
+		}
+	}
 }
 
 func TestBoard(t *testing.T) {
@@ -275,5 +387,25 @@ func TestBoard(t *testing.T) {
 	}
 	if _, err := b.WithRate(16000); err == nil {
 		t.Error("16 kHz angenommen")
+	}
+}
+
+func TestSlotsCoverEveryKey(t *testing.T) {
+	var got []int
+	for _, row := range keyboard.Layout {
+		for _, k := range row {
+			s, ok := Slot(k)
+			if !ok {
+				t.Errorf("%s hat keinen Platz", k.Label)
+			}
+			got = append(got, s)
+		}
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, Keys) {
+		t.Errorf("%v\n%v", got, Keys)
+	}
+	if !slices.Equal(WASD, []int{22, 14, 24, 34}) { // so auch in der Rohsicherung
+		t.Error("WASD", WASD)
 	}
 }

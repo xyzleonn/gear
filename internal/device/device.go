@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"gear/internal/aura"
+	"gear/internal/hidraw"
 	"gear/internal/keyboard"
+	"gear/internal/mchose"
 	"gear/internal/mouse"
 	"gear/internal/preset"
 	"gear/internal/profile"
@@ -110,9 +112,24 @@ func ApplyMouse(s mouse.Settings) error {
 	return Mouse(func(m *mouse.Mouse) error { return m.SetSettings(s) })
 }
 
-// ApplyPreset stellt Tastatur und Maus unabhaengig voneinander um.
-func ApplyPreset(p preset.Preset, parts preset.Part) (kb, ms error) {
-	kb = Keyboard(func(k *keyboard.Keyboard) error {
+// keyboards fasst die Ergebnisse zusammen: eine fehlende RS6 Plus ist kein
+// Fehler, solange die Ace da ist.
+func keyboards(rs, ace error, hasAce bool) (done []string, err error) {
+	if rs == nil {
+		done = append(done, "ATK RS6 Plus")
+	} else if hasAce && errors.Is(rs, hidraw.ErrNotFound) {
+		rs = nil
+	}
+	if hasAce && ace == nil {
+		done = append(done, "Ace 68 GT")
+	}
+	return done, errors.Join(rs, ace)
+}
+
+// ApplyPreset stellt alle Tastaturen und die Maus unabhaengig voneinander um.
+// done nennt die umgestellten Tastaturen.
+func ApplyPreset(p preset.Preset, parts preset.Part) (done []string, kb, ms error) {
+	rs := Keyboard(func(k *keyboard.Keyboard) error {
 		lim, err := k.Limits()
 		if err != nil {
 			return err
@@ -124,13 +141,19 @@ func ApplyPreset(p preset.Preset, parts preset.Part) (kb, ms error) {
 		_, _, err = k.Apply(p.Keyboard(base, lim, parts), base)
 		return err
 	})
+	var ace error
+	hasAce := mchose.BoardPresent()
+	if hasAce {
+		ace = mchose.ChangeBoard(func(b mchose.Board) (mchose.Board, error) { return p.Ace(b, parts) })
+	}
+	done, kb = keyboards(rs, ace, hasAce)
 	s, ms := ReadMouse()
 	if ms == nil {
 		if s, ms = p.Mouse(s, parts); ms == nil {
 			ms = ApplyMouse(s)
 		}
 	}
-	return kb, ms
+	return done, kb, ms
 }
 
 // Capture liest beide Geraete. Fehlt eins, enthaelt das Profil nur das
