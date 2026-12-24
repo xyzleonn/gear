@@ -189,8 +189,11 @@ func (b Board) WithState(want keyboard.State) (Board, error) {
 		if err != nil {
 			return
 		}
-		if want.Colors[i] != was.Colors[i] {
-			b = b.WithKeyColor(slot, want.Colors[i])
+		for _, l := range k.LEDs() {
+			if want.Colors[l] != was.Colors[l] {
+				b = b.WithKeyColor(slot, want.Colors[l])
+				break
+			}
 		}
 		if want.Travel[i] != was.Travel[i] {
 			if b, err = b.WithPoint(at, int(want.Travel[i]+5)/10); err != nil {
