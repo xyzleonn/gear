@@ -1,1 +1,6 @@
 /gear
+.DS_Store
+*.test
+coverage.out
+.env
+*.log
